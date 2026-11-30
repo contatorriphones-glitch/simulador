@@ -5159,9 +5159,11 @@
     }).eq('id', 1);
     $('bia-status-cfg').textContent = error ? 'Erro: ' + error.message : 'Salvo ✓';
   };
-  for (const [id, padrao] of [['bia-preco-e', '0.30'], ['bia-preco-s', '2.50'], ['bia-dolar', '5.50']]) {
-    $(id).value = LS.get(id, padrao);
-    $(id).onchange = () => { LS.set(id, $(id).value); carregarUso(); };
+  // Preços reais da fatura do Google (nov/2026, Gemini 3.8 Flash): R$ 4,58 e R$ 22,88 por milhão
+  // de tokens com o dólar a R$ 5,50. Chave "-v2": quem tinha os preços antigos salvos passa a ver os novos.
+  for (const [id, padrao] of [['bia-preco-e', '0.832'], ['bia-preco-s', '4.16'], ['bia-dolar', '5.50']]) {
+    $(id).value = LS.get(id + '-v2', padrao);
+    $(id).onchange = () => { LS.set(id + '-v2', $(id).value); carregarUso(); };
   }
   // Gasto no período escolhido (padrão: últimos 30 dias). Atualiza sozinho a cada minuto com a seção aberta.
   if (!$('bia-uso-de').value) { $('bia-uso-ate').value = hojeISO(); $('bia-uso-de').value = new Date(Date.now() - 29 * 864e5 - 3 * 3600e3).toISOString().slice(0, 10); }
