@@ -1,6 +1,8 @@
 // mp-custos-vendas: deixa o custo de cada item das vendas do Mercado Phone igual ao custo do nosso sistema,
 // para o lucro do Mercado Phone bater com o Relatório (o Mercado Phone guarda o custo dentro da venda).
-// { chave, desde, ate, aplicar?: boolean, ids?: number[], limite?: number, vendedorSubstituto?: number }
+// { chave, desde, ate, aplicar?: boolean, ids?: number[], limite?: number, vendedorSubstituto?: number, igualarPreco?: boolean }
+// igualarPreco: item com "preço" diferente do "valor cobrado do cliente" passa a ter os dois iguais
+// (o DRE do Mercado Phone soma o preço − desconto, então o faturamento fica igual ao total da venda).
 // Sem `aplicar` só mostra o que mudaria. A anotação do cartão (que a edição apaga lá) vai para a observação da venda
 // e fica guardada no nosso banco (vendas_mp_pagamentos_anotados).
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -68,11 +70,13 @@ Deno.serve(async (req: Request) => {
     if (feitas >= limite) break;
     const nossos = new Map<number, number>();
     for (const i of v.itens || []) { const c = nossoCusto(v, i); if (c != null) nossos.set(Number(i.produtoId), c); }
-    if (!nossos.size) continue;
+    if (!nossos.size && !b.igualarPreco) continue;
     let s: any;
     try { s = await mp(`/sales/${v.id}`); } catch (e) { res.push({ venda: v.id, erro: String((e as Error).message) }); feitas++; continue; }
-    const mudancas = (s.itens || []).filter((i: any) => nossos.has(Number(i.produtoId)) && Math.abs(Number(i.valorCusto) - nossos.get(Number(i.produtoId))!) > 0.009)
+    const mudancas: any[] = (s.itens || []).filter((i: any) => nossos.has(Number(i.produtoId)) && Math.abs(Number(i.valorCusto) - nossos.get(Number(i.produtoId))!) > 0.009)
       .map((i: any) => ({ item: i.produtoNome, de: Number(i.valorCusto), para: nossos.get(Number(i.produtoId)) }));
+    const precoErrado = b.igualarPreco ? (s.itens || []).filter((i: any) => Math.abs(Number(i.valorUnitario) - Number(i.valorCliente)) > 0.009) : [];
+    for (const i of precoErrado) mudancas.push({ item: i.produtoNome, preco_de: Number(i.valorUnitario), preco_para: Number(i.valorCliente), de: 0, para: 0 });
     const originais = backup.get(Number(v.id)) || [];
     const anot = textoAnot(originais.some((p: any) => p.detalhes) ? originais : (s.pagamentos || []));
     const faltaObs = !!anot && !String(s.observacao || "").includes(anot);
@@ -88,7 +92,7 @@ Deno.serve(async (req: Request) => {
       caixaId: s.caixaId, canalVendaId: s.canalVendaId, naturezaOperacaoId: s.naturezaOperacaoId, tipoEntregaId: s.tipoEntregaId,
       paramEmpresaId: s.paramEmpresaId, clienteIndicadorId: s.clienteIndicadorId, status: "concluido",
       observacao: anot && !obsAtual.includes(anot) ? [obsAtual, `Anotações dos pagamentos: ${anot}`].filter(Boolean).join(" · ") : (s.observacao ?? null),
-      itens: (s.itens || []).map((i: any) => ({ id: i.id, produtoId: i.produtoId, quantidade: i.quantidade, valorUnitario: i.valorUnitario, valorCliente: i.valorCliente, desconto: i.desconto, valorTotal: i.valorTotal, observacao: i.observacao, valorCusto: nossos.get(Number(i.produtoId)) ?? i.valorCusto })),
+      itens: (s.itens || []).map((i: any) => ({ id: i.id, produtoId: i.produtoId, quantidade: i.quantidade, valorUnitario: b.igualarPreco ? i.valorCliente : i.valorUnitario, valorCliente: i.valorCliente, desconto: i.desconto, valorTotal: i.valorTotal, observacao: i.observacao, valorCusto: nossos.get(Number(i.produtoId)) ?? i.valorCusto })),
       pagamentos: (s.pagamentos || []).map((p: any) => ({ id: p.id, formaPagamentoId: p.formaPagamentoId, valor: p.valor, parcela: p.parcela, produtoId: p.produtoId, detalhes: p.detalhes, diaVencimento: p.diaVencimento, caixaId: p.caixaId })),
     };
     try {
