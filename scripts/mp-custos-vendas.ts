@@ -75,7 +75,8 @@ Deno.serve(async (req: Request) => {
     try { s = await mp(`/sales/${v.id}`); } catch (e) { res.push({ venda: v.id, erro: String((e as Error).message) }); feitas++; continue; }
     const mudancas: any[] = (s.itens || []).filter((i: any) => nossos.has(Number(i.produtoId)) && Math.abs(Number(i.valorCusto) - nossos.get(Number(i.produtoId))!) > 0.009)
       .map((i: any) => ({ item: i.produtoNome, de: Number(i.valorCusto), para: nossos.get(Number(i.produtoId)) }));
-    const precoErrado = b.igualarPreco ? (s.itens || []).filter((i: any) => Math.abs(Number(i.valorUnitario) - Number(i.valorCliente)) > 0.009) : [];
+    const precoErrado = b.igualarPreco ? (s.itens || []).filter((i: any) => Math.abs(Number(i.valorUnitario) - Number(i.valorCliente)) > 0.009
+      || Math.abs(Number(i.valorTotal) - (Number(i.valorCliente) * Number(i.quantidade || 1) - Number(i.desconto || 0))) > 0.009) : [];
     for (const i of precoErrado) mudancas.push({ item: i.produtoNome, preco_de: Number(i.valorUnitario), preco_para: Number(i.valorCliente), de: 0, para: 0 });
     const originais = backup.get(Number(v.id)) || [];
     const anot = textoAnot(originais.some((p: any) => p.detalhes) ? originais : (s.pagamentos || []));
@@ -87,12 +88,14 @@ Deno.serve(async (req: Request) => {
     // anotações dos pagamentos: a edição apaga o campo lá → ficam na observação da venda e na cópia do nosso banco
     if (!backup.has(Number(v.id)) && (s.pagamentos || []).some((p: any) => p.detalhes)) await sb.from("vendas_mp_pagamentos_anotados").insert({ venda_id: v.id, pagamentos: s.pagamentos, guardado_em: new Date().toISOString() });
     const obsAtual = String(s.observacao || "");
+    const pago = r2((s.pagamentos || []).reduce((t: number, p: any) => t + Number(p.valor), 0));
+    const totalAlvo = b.igualarPreco && pago > 0 ? pago : Number(s.totalVenda);
     const corpo: any = {
-      id: s.id, dataVenda: s.dataVenda, totalVenda: s.totalVenda, clienteId: s.clienteId, vendedorId: s.vendedorId, tipoVendaId: s.tipoVendaId,
+      id: s.id, dataVenda: s.dataVenda, totalVenda: totalAlvo, clienteId: s.clienteId, vendedorId: s.vendedorId, tipoVendaId: s.tipoVendaId,
       caixaId: s.caixaId, canalVendaId: s.canalVendaId, naturezaOperacaoId: s.naturezaOperacaoId, tipoEntregaId: s.tipoEntregaId,
       paramEmpresaId: s.paramEmpresaId, clienteIndicadorId: s.clienteIndicadorId, status: "concluido",
       observacao: anot && !obsAtual.includes(anot) ? [obsAtual, `Anotações dos pagamentos: ${anot}`].filter(Boolean).join(" · ") : (s.observacao ?? null),
-      itens: (s.itens || []).map((i: any) => ({ id: i.id, produtoId: i.produtoId, quantidade: i.quantidade, valorUnitario: b.igualarPreco ? i.valorCliente : i.valorUnitario, valorCliente: i.valorCliente, desconto: i.desconto, valorTotal: i.valorTotal, observacao: i.observacao, valorCusto: nossos.get(Number(i.produtoId)) ?? i.valorCusto })),
+      itens: (s.itens || []).map((i: any) => ({ id: i.id, produtoId: i.produtoId, quantidade: i.quantidade, valorUnitario: b.igualarPreco ? i.valorCliente : i.valorUnitario, valorCliente: i.valorCliente, desconto: i.desconto, valorTotal: b.igualarPreco ? r2(Number(i.valorCliente) * Number(i.quantidade || 1) - Number(i.desconto || 0)) : i.valorTotal, observacao: i.observacao, valorCusto: nossos.get(Number(i.produtoId)) ?? i.valorCusto })),
       pagamentos: (s.pagamentos || []).map((p: any) => ({ id: p.id, formaPagamentoId: p.formaPagamentoId, valor: p.valor, parcela: p.parcela, produtoId: p.produtoId, detalhes: p.detalhes, diaVencimento: p.diaVencimento, caixaId: p.caixaId })),
     };
     try {
@@ -109,16 +112,19 @@ Deno.serve(async (req: Request) => {
       let d = await mp(`/sales/${v.id}`);
       // o Mercado Phone recalcula o total pela soma dos itens; se caiu, os itens voltam para "preço − desconto"
       // (é o que soma os pagamentos) e o total original volta
-      if (Math.abs(Number(d.totalVenda) - Number(s.totalVenda)) > 0.01) {
-        const itensFix = corpo.itens.map((i: any) => ({ ...i, valorUnitario: i.valorCliente, valorTotal: r2(Number(i.valorCliente) - Number(i.desconto || 0)) }));
+      if (Math.abs(Number(d.totalVenda) - totalAlvo) > 0.01) {
+        // a edição pode trocar os números internos dos itens e pagamentos: usa os da venda como ficou
+        const custoPorProd = new Map(corpo.itens.map((i: any) => [Number(i.produtoId), i.valorCusto]));
+        const itensFix = (d.itens || []).map((i: any) => ({ id: i.id, produtoId: i.produtoId, quantidade: i.quantidade, valorUnitario: i.valorCliente, valorCliente: i.valorCliente, desconto: i.desconto, valorTotal: r2(Number(i.valorCliente) * Number(i.quantidade || 1) - Number(i.desconto || 0)), observacao: i.observacao, valorCusto: custoPorProd.get(Number(i.produtoId)) ?? i.valorCusto }));
+        const pagsFix = (d.pagamentos || []).map((p: any, k: number) => ({ id: p.id, formaPagamentoId: p.formaPagamentoId, valor: p.valor, parcela: p.parcela, produtoId: p.produtoId, detalhes: p.detalhes ?? corpo.pagamentos[k]?.detalhes ?? null, diaVencimento: p.diaVencimento, caixaId: p.caixaId }));
         const soma = itensFix.reduce((t: number, i: any) => t + Number(i.valorTotal), 0);
-        if (Math.abs(soma - Number(s.totalVenda)) < 0.01) { await mp("/sales", { ...corpo, itens: itensFix }); d = await mp(`/sales/${v.id}`); linha.total_restaurado = true; }
+        if (Math.abs(soma - totalAlvo) < 0.01) { await mp("/sales", { ...corpo, totalVenda: totalAlvo, itens: itensFix, pagamentos: pagsFix }); d = await mp(`/sales/${v.id}`); linha.total_restaurado = true; }
       }
-      const ok = (d.itens || []).length === (s.itens || []).length && Math.abs(Number(d.totalVenda) - Number(s.totalVenda)) < 0.01
+      const ok = (d.itens || []).length === (s.itens || []).length && Math.abs(Number(d.totalVenda) - totalAlvo) < 0.01
         && (d.pagamentos || []).length === (s.pagamentos || []).length
         && Math.abs((d.pagamentos || []).reduce((t: number, p: any) => t + Number(p.valor), 0) - (s.pagamentos || []).reduce((t: number, p: any) => t + Number(p.valor), 0)) < 0.01;
       linha.status = ok ? "ok" : "CONFERIR";
-      if (!ok) linha.antes = { itens: s.itens?.length, pag: s.pagamentos?.length, total: s.totalVenda };
+      if (!ok) linha.antes = { itens: s.itens?.length, pag: s.pagamentos?.length, total: s.totalVenda, alvo: totalAlvo, agora: d.totalVenda };
     } catch (e) { linha.status = "erro"; linha.erro = String((e as Error).message); }
     res.push(linha);
   }
