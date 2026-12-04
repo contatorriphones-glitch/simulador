@@ -238,6 +238,7 @@
     .ap-card.st-assistencia{border-left-color:var(--danger);background:#fef2f2}
     .ap-card.st-concluido{border-left-color:#1a7f37;background:#f0fdf4}
     .ap-card.st-r1{border-left-color:#1a3fc4;background:#eff4ff}
+    .ap-card.st-r2{border-left-color:#7c3aed;background:#f5f3ff}
     .ap-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
     .ap-card-nome{font-weight:800;font-size:14px;color:var(--ink)}
     .ap-card-imei{font-size:12px;color:var(--muted);font-family:ui-monospace,Menlo,Consolas,monospace;margin-top:2px}
@@ -245,6 +246,7 @@
     .ap-card.st-assistencia .ap-badge{background:rgba(229,62,62,.12);color:#b91c1c}
     .ap-card.st-concluido .ap-badge{background:rgba(26,127,55,.12);color:#1a7f37}
     .ap-card.st-r1 .ap-badge{background:rgba(26,63,196,.12);color:#1a3fc4}
+    .ap-card.st-r2 .ap-badge{background:rgba(124,58,237,.12);color:#6d28d9}
     .ap-card-meta{font-size:12.5px;color:var(--muted);margin-top:10px;line-height:1.7}
     .ap-card-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
     .ap-card-actions button{width:auto;padding:7px 12px;font-size:12px;border-radius:9px;background:#fff;border:1px solid var(--line);color:var(--brand);font-weight:700;cursor:pointer;font-family:inherit}
@@ -628,6 +630,7 @@
               <option value="troca">Troca para cliente</option>
               <option value="outro_lojista">Foi para outro lojista</option>
               <option value="estoque_r1">Foi para Estoque R1</option>
+              <option value="estoque_r2">Foi para Estoque R2</option>
               <option value="transferencia_cliente">Cliente levou para transferir em casa</option>
             </select>
             <div id="ap-assistencia-wrap" style="display:none">
@@ -659,6 +662,7 @@
             <label><input type="radio" name="ap-estoque-filtro" value="todos" checked onchange="renderAparelhos()"> Todos<span id="ap-ecount-todos"></span></label>
             <label><input type="radio" name="ap-estoque-filtro" value="loja" onchange="renderAparelhos()"> 📦 Estoque Loja<span id="ap-ecount-loja"></span></label>
             <label><input type="radio" name="ap-estoque-filtro" value="estoque_r1" onchange="renderAparelhos()"> 🏬 Estoque R1<span id="ap-ecount-estoque_r1"></span></label>
+            <label><input type="radio" name="ap-estoque-filtro" value="estoque_r2" onchange="renderAparelhos()"> 🏬 Estoque R2<span id="ap-ecount-estoque_r2"></span></label>
             <label><input type="radio" name="ap-estoque-filtro" value="assistencia_estoque" onchange="renderAparelhos()"> 🔧 Assistência Estoque<span id="ap-ecount-assistencia_estoque"></span></label>
             <label><input type="radio" name="ap-estoque-filtro" value="assistencia_clientes" onchange="renderAparelhos()"> 🧑‍🔧 Assistência B.O Clientes<span id="ap-ecount-assistencia_clientes"></span></label>
           </div>
@@ -1084,7 +1088,7 @@
       </div>
       <div id="conf-inicio">
         <label for="conf-local">Local que está sendo conferido</label>
-        <select id="conf-local" onchange="confLocalMudou()"><option value="loja">📦 Loja</option><option value="estoque_r1">🏬 Estoque R1</option><option value="assistencia">🔧 Assistência</option></select>
+        <select id="conf-local" onchange="confLocalMudou()"><option value="loja">📦 Loja</option><option value="estoque_r1">🏬 Estoque R1</option><option value="estoque_r2">🏬 Estoque R2</option><option value="assistencia">🔧 Assistência</option></select>
         <div id="conf-assist-wrap" style="display:none"><label for="conf-assist">Qual assistência</label><select id="conf-assist"></select></div>
         <label for="conf-usuario">Quem está conferindo</label>
         <select id="conf-usuario"><option value="">Selecione…</option><option>Joana</option><option>Gaby</option><option>Michelle</option><option>Pamella</option><option>Robert</option></select>
@@ -1707,8 +1711,9 @@
   const LS_USUARIO='rrprimecell_usuario';
   function obterUsuarioAtual(){ try{ return (localStorage.getItem(LS_USUARIO)||'').trim(); }catch(e){ return ''; } }
   function salvarUsuarioAtual(nome){ try{ localStorage.setItem(LS_USUARIO, nome); }catch(e){} }
-  function getBucket(item){if(item.tipo==='cliente')return'assistencia_clientes';if(item.destino==='assistencia')return'assistencia_estoque';if(item.destino==='estoque_r1')return'estoque_r1';return'loja'}
-  const BUCKET_LABEL={loja:'📦 Estoque Loja',estoque_r1:'🏬 Estoque R1',assistencia_estoque:'🔧 Assistência Estoque',assistencia_clientes:'🧑‍🔧 Assistência B.O Clientes'};
+  const ESTOQUES_INTERNOS=['estoque_r1','estoque_r2']; // depósitos da própria loja: não contam como saída
+  function getBucket(item){if(item.tipo==='cliente')return'assistencia_clientes';if(item.destino==='assistencia')return'assistencia_estoque';if(item.destino==='estoque_r1')return'estoque_r1';if(item.destino==='estoque_r2')return'estoque_r2';return'loja'}
+  const BUCKET_LABEL={loja:'📦 Estoque Loja',estoque_r1:'🏬 Estoque R1',estoque_r2:'🏬 Estoque R2',assistencia_estoque:'🔧 Assistência Estoque',assistencia_clientes:'🧑‍🔧 Assistência B.O Clientes'};
   function getAparelhos(){return _apCache}
 
   async function carregarAparelhos(mostrarErro){
@@ -1718,6 +1723,7 @@
     if(error){console.error(error);if(mostrarErro!==false)mostrarApFeedback('error','Não foi possível carregar os aparelhos. Verifique sua internet.');return}
     _apCache=(data||[]).map(fromRow);
     renderAparelhos();
+    if(typeof _conf!=='undefined'&&_conf&&!_conf.final)renderConferencia();
   }
 
   function hojeISO(){return new Date().toISOString().slice(0,10)}
@@ -1757,12 +1763,13 @@
     if(item.destino==='troca')return{cls:'st-concluido',label:'🟢 Troca concluída',cat:'concluido'};
     if(item.destino==='outro_lojista')return{cls:'st-concluido',label:'🟢 Foi para outro lojista',cat:'concluido'};
     if(item.destino==='estoque_r1')return{cls:'st-r1',label:'🏬 No Estoque R1',cat:'aguardando'};
+    if(item.destino==='estoque_r2')return{cls:'st-r2',label:'🏬 No Estoque R2',cat:'aguardando'};
     if(item.destino==='transferencia_cliente')return{cls:'st-assistencia',label:'📲 Com cliente (transferindo dados)',cat:'assistencia'};
     return{cls:'st-aguardando',label:'🔘 Aguardando',cat:'aguardando'};
   }
   // data e hora (horário de Brasília) de cadastros e movimentações
   function apDH(d){if(!d)return'';const t=new Date(typeof d==='number'?d:String(d).replace(' ','T').replace(/([+-]\d\d)$/,'$1:00'));if(isNaN(t))return String(d).slice(0,10).split('-').reverse().join('/');return t.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',',' às')}
-  const AP_EV={entrada:'📥 Cadastrado',editado:'✏️ Cadastro editado',aguardando:'📦 Voltou para a loja',estoque_r1:'🏬 Foi para o R1',assistencia:'🔧 Foi para assistência',transferencia_cliente:'📲 Cliente levou p/ transferir',garantia:'🛡️ Garantia',outro_lojista:'🤝 Outro lojista',vendido:'✅ Vendido',troca:'🔄 Troca para cliente',excluido:'🗑️ Excluído'};
+  const AP_EV={entrada:'📥 Cadastrado',editado:'✏️ Cadastro editado',aguardando:'📦 Voltou para a loja',estoque_r1:'🏬 Foi para o R1',estoque_r2:'🏬 Foi para o R2',assistencia:'🔧 Foi para assistência',transferencia_cliente:'📲 Cliente levou p/ transferir',garantia:'🛡️ Garantia',outro_lojista:'🤝 Outro lojista',vendido:'✅ Vendido',troca:'🔄 Troca para cliente',excluido:'🗑️ Excluído'};
   const apQuem=u=>String(u||'').replace(/^Mercado Phone \(venda (\d+) · ([^)]+)\)$/,'Mercado Phone · venda $1 · $2');
   function apLinhaTempo(hist){return hist.map((h,i)=>`<div style="display:flex;gap:10px;font-size:13px;padding:6px 0;${i?'border-top:1px solid var(--line)':''}"><span style="white-space:nowrap;color:var(--muted);min-width:112px">${esc(apDH(h.criado_em))}</span><span><b>${esc(AP_EV[h.evento]||h.evento)}</b>${h.assistencia_nome?' ('+esc(h.assistencia_nome)+')':''}<br><span style="color:var(--muted)">por ${esc(apQuem(h.usuario)||'—')}</span></span></div>`).join('')}
   function montarMetaHtml(item){
@@ -1993,11 +2000,12 @@
   function renderAparelhos(){
     const todos=getAparelhos();
 
-    const contagemEstoque={loja:0,estoque_r1:0,assistencia_estoque:0,assistencia_clientes:0};
+    const contagemEstoque={loja:0,estoque_r1:0,estoque_r2:0,assistencia_estoque:0,assistencia_clientes:0};
     todos.forEach(a=>{contagemEstoque[getBucket(a)]++});
     document.getElementById('ap-ecount-todos').textContent=` (${todos.length})`;
     document.getElementById('ap-ecount-loja').textContent=` (${contagemEstoque.loja})`;
     document.getElementById('ap-ecount-estoque_r1').textContent=` (${contagemEstoque.estoque_r1})`;
+    document.getElementById('ap-ecount-estoque_r2').textContent=` (${contagemEstoque.estoque_r2})`;
     document.getElementById('ap-ecount-assistencia_estoque').textContent=` (${contagemEstoque.assistencia_estoque})`;
     document.getElementById('ap-ecount-assistencia_clientes').textContent=` (${contagemEstoque.assistencia_clientes})`;
 
@@ -2052,8 +2060,8 @@
   function indiceModelo(nome){const i=ORDEM_MODELOS_NORM.indexOf(normalizarNomeModelo(nome));return i===-1?ORDEM_MODELOS.length:i}
   function gbNum(gb){if(!gb)return 0;const m=String(gb).match(/[\d.]+/);if(!m)return 0;let n=parseFloat(m[0]);if(/TB/i.test(gb))n*=1024;return n}
   function inicioFimHojeISO(){const a=new Date();const inicio=new Date(a.getFullYear(),a.getMonth(),a.getDate(),0,0,0,0);const fim=new Date(inicio.getTime()+86400000);return{inicio:inicio.toISOString(),fim:fim.toISOString()}}
-  const EVENTO_LABEL={transferencia_cliente:'📲 Cliente levou para transferir em casa',editado:'✏️ Cadastro editado',vendido:'✅ Vendidos',garantia:'✅ Retirados por garantia',assistencia:'🔧 Foi para assistência',troca:'🔄 Trocas para cliente',outro_lojista:'🔄 Foi para outro lojista',estoque_r1:'🏬 Foi para Estoque R1'};
-  const EVENTO_ORDEM=['vendido','assistencia','troca','garantia','outro_lojista','estoque_r1'];
+  const EVENTO_LABEL={transferencia_cliente:'📲 Cliente levou para transferir em casa',editado:'✏️ Cadastro editado',vendido:'✅ Vendidos',garantia:'✅ Retirados por garantia',assistencia:'🔧 Foi para assistência',troca:'🔄 Trocas para cliente',outro_lojista:'🔄 Foi para outro lojista',estoque_r1:'🏬 Foi para Estoque R1',estoque_r2:'🏬 Foi para Estoque R2'};
+  const EVENTO_ORDEM=['vendido','assistencia','troca','garantia','outro_lojista','estoque_r1','estoque_r2'];
   let _fechamentoTexto='';
 
   async function gerarFechamentoDia(){
@@ -3166,6 +3174,7 @@
   }
   document.addEventListener('visibilitychange',()=>{
     if(document.visibilityState!=='visible')return;
+    carregarAparelhos(false);
     const aberto=document.getElementById('scan-modal').classList.contains('open');
     const morta=!_scanStream||_scanStream.getVideoTracks().every(t=>t.readyState==='ended');
     if(aberto&&morta){const modo=_scanModo;fecharScanner();abrirScanner(modo)}
@@ -3252,6 +3261,7 @@
     if(item.tipo==='cliente')return item.destino==='assistencia'?('CLIENTE · ASSIST. '+(item.assistenciaNome||'').toUpperCase()).trim():'CLIENTE';
     const d=item.destino||'';
     if(d==='estoque_r1')return 'R1';
+    if(d==='estoque_r2')return 'R2';
     if(d==='assistencia')return ('ASSIST. '+(item.assistenciaNome||'').toUpperCase()).trim();
     if(d==='transferencia_cliente')return ('COM CLIENTE '+(item.assistenciaNome||'').toUpperCase()).trim();
     return ({'':'LOJA',garantia:'GARANTIA',outro_lojista:'OUTRO LOJISTA',troca:'TROCA',vendido:'VENDIDO'})[d]||d.toUpperCase();
@@ -3559,7 +3569,7 @@
       h+=nav(true,true);
     }else if(c.passo===4){
       h=resumo;
-      const ops=c.tipo==='cliente'?[['assistencia','🔧 Assistência'],['','🏬 Fica na loja']]:[['','📦 Loja'],['estoque_r1','🏬 R1'],['assistencia','🔧 Assistência'],['garantia','🛡️ Garantia'],['outro_lojista','🤝 Outro lojista']];
+      const ops=c.tipo==='cliente'?[['assistencia','🔧 Assistência'],['','🏬 Fica na loja']]:[['','📦 Loja'],['estoque_r1','🏬 R1'],['estoque_r2','🏬 R2'],['assistencia','🔧 Assistência'],['garantia','🛡️ Garantia'],['outro_lojista','🤝 Outro lojista']];
       if(c.editandoId&&!ops.some(([v])=>v===(c.destino||''))){const atual=CG_MOVER.find(([v])=>v===c.destino);ops.push([c.destino,atual?atual[1]:c.destino])}
       h+=cgGrupo('Onde o aparelho vai ficar',ops.map(([v,l])=>cgChip(l,c.destino===v&&c.destinoEscolhido,`cgEscolherDestino('${v}')`)).join(''),true);
       if(c.destinoEscolhido&&(c.destino==='assistencia'||c.destino==='outro_lojista')){
@@ -3606,7 +3616,7 @@
     document.getElementById('cg-card').scrollIntoView({behavior:'smooth',block:'start'});
   }
   // O aparelho já está no estoque: mostra a ficha completa, com edição rápida, mudança de local e etiqueta
-  const CG_MOVER=[['','📦 Loja'],['estoque_r1','🏬 R1'],['assistencia','🔧 Assistência'],['transferencia_cliente','📲 Cliente levou p/ transferir'],['garantia','🛡️ Garantia'],['outro_lojista','🤝 Outro lojista'],['vendido','✅ Vendido']];
+  const CG_MOVER=[['','📦 Loja'],['estoque_r1','🏬 R1'],['estoque_r2','🏬 R2'],['assistencia','🔧 Assistência'],['transferencia_cliente','📲 Cliente levou p/ transferir'],['garantia','🛡️ Garantia'],['outro_lojista','🤝 Outro lojista'],['vendido','✅ Vendido']];
   async function cgAtivo(item){
     cg.passo=0;cg.ativo=item;cgRender();
     const tela=document.getElementById('cg-tela');
@@ -3621,7 +3631,7 @@
     const fmtD=d=>d?String(d).slice(0,10).split('-').reverse().join('/'):'';
     // data e hora (horário de Brasília) de cadastros e movimentações
     const fmtDH=apDH;
-    const EV={entrada:'📥 Cadastrado',editado:'✏️ Cadastro editado',aguardando:'📦 Voltou para a loja',estoque_r1:'🏬 Foi para o R1',assistencia:'🔧 Foi para assistência',transferencia_cliente:'📲 Cliente levou p/ transferir',garantia:'🛡️ Garantia',outro_lojista:'🤝 Outro lojista',vendido:'✅ Vendido',troca:'🔄 Troca para cliente',excluido:'🗑️ Excluído'};
+    const EV={entrada:'📥 Cadastrado',editado:'✏️ Cadastro editado',aguardando:'📦 Voltou para a loja',estoque_r1:'🏬 Foi para o R1',estoque_r2:'🏬 Foi para o R2',assistencia:'🔧 Foi para assistência',transferencia_cliente:'📲 Cliente levou p/ transferir',garantia:'🛡️ Garantia',outro_lojista:'🤝 Outro lojista',vendido:'✅ Vendido',troca:'🔄 Troca para cliente',excluido:'🗑️ Excluído'};
     const quem=u=>String(u||'').replace(/^Mercado Phone \(venda (\d+) · ([^)]+)\)$/,'Mercado Phone · venda $1 · $2').replace(/^Mercado Phone \(cadastrado lá\)$/,'Mercado Phone (cadastrado lá)');
     const origem=item.tipo==='cliente'?'Aparelho de cliente':({FORNECEDOR:'Fornecedor',UPGRADE:'Upgrade (troca)',RETORNO:'Voltou para a loja'})[String(item.origem||'').toUpperCase()]||item.origem||'';
     const linhas=[['Aparelho',[item.nome,item.gb,item.cor].filter(Boolean).join(' · ')],['IMEI',item.imei],['Onde está',localEtiqueta(item)+(item.dataSaida&&item.destino?' · desde '+fmtD(item.dataSaida):'')],
@@ -3670,7 +3680,7 @@
     }
     const usuario=prompt('Quem está movendo?',obterUsuarioAtual()||'');if(!usuario)return;
     const agora=new Date().toISOString();
-    const novo={...item,destino,assistenciaNome:nome,dataSaida:(destino&&destino!=='estoque_r1')?hojeISO():'',atualizadoEm:agora,atualizadoPor:usuario};
+    const novo={...item,destino,assistenciaNome:nome,dataSaida:(destino&&!ESTOQUES_INTERNOS.includes(destino))?hojeISO():'',atualizadoEm:agora,atualizadoPor:usuario};
     const{error}=await sbClient.from('aparelhos').update(toRow(novo)).eq('id',item.id);
     if(error){cgFeedback('error','Não consegui salvar. Verifique a internet e tente de novo.');return}
     sbClient.from('aparelhos_historico').insert({aparelho_id:item.id,imei:item.imei,nome:item.nome,gb:item.gb,cor:item.cor,evento:destino||'aguardando',assistencia_nome:['assistencia','transferencia_cliente','outro_lojista'].includes(destino)?nome:null,usuario,criado_em:agora}).then(()=>{});
@@ -3750,7 +3760,7 @@
     const mudouLocal=!ant||(ant.destino||'')!==(c.destino||'');
     const registro={id:ant?ant.id:Date.now()+'-'+Math.random().toString(36).slice(2,7),nome:c.modelo,gb:c.gb,cor:c.cor,imei:c.imei,
       origem:c.tipo==='cliente'?'CLIENTE':c.origem,cadastrador:ant?ant.cadastrador:c.cadastrador,dataEntrada:ant?ant.dataEntrada:hojeISO(),destino:c.destino,assistenciaNome:c.localNome,
-      dataSaida:!mudouLocal?ant.dataSaida:(c.destino&&c.destino!=='estoque_r1')?hojeISO():'',obs:ant&&c.tipo!=='cliente'&&c.origem!=='UPGRADE'?(ant.obs||''):obs,tipo:c.tipo,bateria:c.bateria,avisoPeca:pecasParaTexto(c.pecaSt,c.outraNaoGenuina),
+      dataSaida:!mudouLocal?ant.dataSaida:(c.destino&&!ESTOQUES_INTERNOS.includes(c.destino))?hojeISO():'',obs:ant&&c.tipo!=='cliente'&&c.origem!=='UPGRADE'?(ant.obs||''):obs,tipo:c.tipo,bateria:c.bateria,avisoPeca:pecasParaTexto(c.pecaSt,c.outraNaoGenuina),
       garantiaApple:!!c.garantiaApple,criadoEm:ant?ant.criadoEm:Date.now(),atualizadoEm:agora,atualizadoPor:c.cadastrador};
     cgFeedback('info','Salvando…');
     const{error}=ant?await sbClient.from('aparelhos').update(toRow(registro)).eq('id',ant.id):await sbClient.from('aparelhos').insert(toRow(registro));
@@ -3791,11 +3801,11 @@
   }
 
   // ---------------------------------------------------------------- Conferência (bipar tudo e ver o que falta)
-  // Três estoques: Loja (inclui aparelho de cliente que está na loja), R1 e Assistência.
+  // Estoques: Loja (inclui aparelho de cliente que está na loja), R1, R2 e Assistência.
   // Toda diferença precisa de uma resposta antes de finalizar: nada fica sem explicação.
   const LS_CONF='rrprimecell_conferencia_v2';
-  const CONF_LOCAIS={loja:'📦 Loja',estoque_r1:'🏬 Estoque R1',assistencia:'🔧 Assistência'};
-  const CONF_RESP={'':'📦 Está na loja',estoque_r1:'🏬 Está no R1',assistencia:'🔧 Está na assistência',vendido:'✅ Foi vendido',garantia:'🛡️ Garantia / devolvido ao cliente',outro_lojista:'🤝 Com outro lojista',transferencia_cliente:'📲 Cliente levou para transferir em casa',troca:'🔄 Troca para cliente',nao_encontrado:'🚨 Não encontrei'};
+  const CONF_LOCAIS={loja:'📦 Loja',estoque_r1:'🏬 Estoque R1',estoque_r2:'🏬 Estoque R2',assistencia:'🔧 Assistência'};
+  const CONF_RESP={'':'📦 Está na loja',estoque_r1:'🏬 Está no R1',estoque_r2:'🏬 Está no R2',assistencia:'🔧 Está na assistência',vendido:'✅ Foi vendido',garantia:'🛡️ Garantia / devolvido ao cliente',outro_lojista:'🤝 Com outro lojista',transferencia_cliente:'📲 Cliente levou para transferir em casa',troca:'🔄 Troca para cliente',nao_encontrado:'🚨 Não encontrei'};
   let _conf=null,_confHoje=[];
   const _confLinha=a=>[a.nome,a.gb,a.cor].filter(Boolean).join(' · ');
   const _confDestinoDoLocal=l=>l==='loja'?'':l;
@@ -3805,10 +3815,16 @@
     const d=a.destino||'';
     if(local==='loja')return d==='';
     if(local==='estoque_r1')return d==='estoque_r1';
+    if(local==='estoque_r2')return d==='estoque_r2';
     if(local==='assistencia')return d==='assistencia'&&(!assist||cgNorm(a.assistenciaNome)===cgNorm(assist));
     return false;
   }
-  function _confEsperados(){return _conf?getAparelhos().filter(a=>_confNoLocal(a,_conf.local,_conf.assist)):[]}
+  function _confEsperados(){
+    if(!_conf)return[];
+    const todos=getAparelhos(),ultima={};
+    todos.forEach(a=>{if(!a.imei)return;const u=ultima[a.imei];if(!u||Number(a.criadoEm||0)>=Number(u.criadoEm||0))ultima[a.imei]=a});
+    return todos.filter(a=>(!a.imei||ultima[a.imei]===a)&&_confNoLocal(a,_conf.local,_conf.assist));
+  }
   function _confNomesAssist(){return [...new Set(getAparelhos().filter(a=>a.destino==='assistencia'&&statusInfo(a).cat!=='concluido').map(a=>cgNorm(a.assistenciaNome)||'SEM NOME'))].sort()}
   function abrirConferencia(local){
     try{const s=localStorage.getItem(LS_CONF);if(s&&!_conf)_conf=JSON.parse(s)}catch(e){}
@@ -3816,7 +3832,7 @@
     document.getElementById('conf-resultado').style.display='none';
     document.getElementById('conf-inicio').style.display=_conf?'none':'block';
     document.getElementById('conf-andamento').style.display=_conf?'block':'none';
-    if(_conf){renderConferencia();return}
+    if(_conf){renderConferencia();carregarAparelhos(false);return}
     const u=document.getElementById('fechamento-usuario')?.value||obterUsuarioAtual();
     if(u){const sel=document.getElementById('conf-usuario');if(![...sel.options].some(o=>o.value===u))sel.add(new Option(u,u));sel.value=u}
     if(local)document.getElementById('conf-local').value=local;
@@ -3832,6 +3848,7 @@
     const local=document.getElementById('conf-local').value,usuario=document.getElementById('conf-usuario').value;
     const assist=local==='assistencia'?document.getElementById('conf-assist').value:'';
     if(!usuario){alert('Selecione quem está conferindo.');return}
+    carregarAparelhos(false); // busca a lista mais nova sem atrasar a câmera; a conferência se atualiza quando chegar
     _conf={local,assist,usuario,iniciadaEm:new Date().toISOString(),bipados:{},foraDoLocal:{},resp:{}};
     _confSalvarLocal();
     document.getElementById('conf-inicio').style.display='none';
@@ -3931,7 +3948,7 @@
     fin.textContent=semResp?`Responda ${semResp} pendência(s)`:'✓ Finalizar conferência';
   }
   function _confTexto(c,esp,falta,fora){
-    const curto=({loja:'Loja',estoque_r1:'R1',assistencia:'Assistência'})[c.local]+(c.assist?' '+c.assist:'');
+    const curto=({loja:'Loja',estoque_r1:'R1',estoque_r2:'R2',assistencia:'Assistência'})[c.local]+(c.assist?' '+c.assist:'');
     const icone=CONF_LOCAIS[c.local].split(' ')[0];
     const agora=new Date();
     const corTxt=a=>{const ci=detectarCor(a.cor);return ci?ci.emoji+' ':(a.cor?a.cor+' ':'')};
@@ -3967,7 +3984,7 @@
   }
   async function _confMover(item,destino,nome,usuario){
     const agora=new Date().toISOString();
-    const novo={...item,destino,assistenciaNome:['assistencia','outro_lojista','transferencia_cliente'].includes(destino)?nome:'',dataSaida:(destino&&destino!=='estoque_r1')?hojeISO():'',atualizadoEm:agora,atualizadoPor:usuario};
+    const novo={...item,destino,assistenciaNome:['assistencia','outro_lojista','transferencia_cliente'].includes(destino)?nome:'',dataSaida:(destino&&!ESTOQUES_INTERNOS.includes(destino))?hojeISO():'',atualizadoEm:agora,atualizadoPor:usuario};
     const{error}=await sbClient.from('aparelhos').update(toRow(novo)).eq('id',item.id);
     if(error)throw error;
     await sbClient.from('aparelhos_historico').insert({aparelho_id:item.id,imei:item.imei,nome:item.nome,gb:item.gb,cor:item.cor,evento:destino||'aguardando',assistencia_nome:['assistencia','transferencia_cliente'].includes(destino)?nome:null,usuario:usuario+' (conferência)',criado_em:agora});
@@ -3979,6 +3996,8 @@
     const c=_conf;
     const fb=document.getElementById('conf-feedback'),btnF=document.getElementById('conf-finalizar');
     if(!c.final){
+      await carregarAparelhos(false);
+      if(_conf!==c)return;
       const{esp:e0,falta:f0,fora:o0,semResp}=_confPendencias();
       if(semResp){alert(`Ainda faltam ${semResp} resposta(s). Toda diferença precisa de explicação.`);return}
       const falta0=f0.map(a=>({...a})),esp0=e0.map(a=>({...a}));
