@@ -1093,6 +1093,7 @@
         <label for="conf-usuario">Quem está conferindo</label>
         <select id="conf-usuario"><option value="">Selecione…</option><option>Joana</option><option>Gaby</option><option>Michelle</option><option>Pamella</option><option>Robert</option></select>
         <div class="admin-actions"><button type="button" class="btn" style="width:100%" onclick="iniciarConferencia()">Começar a bipar</button></div>
+        <div id="conf-em-andamento" style="margin-top:14px"></div>
       </div>
       <div id="conf-resultado" style="display:none">
         <div class="feedback success" style="display:block;margin:0 0 10px">✓ Conferência salva.</div>
@@ -1724,6 +1725,7 @@
     _apCache=(data||[]).map(fromRow);
     renderAparelhos();
     if(typeof _conf!=='undefined'&&_conf&&!_conf.final)renderConferencia();
+    if(window._rascunhoEdicao)window._rascunhoRetomarEdicao();
   }
 
   function hojeISO(){return new Date().toISOString().slice(0,10)}
@@ -3477,7 +3479,11 @@
   async function cgCarregarFornecedores(){
     try{const{data}=await sbClient.from('app_dados').select('valor').eq('chave','config:fornecedores_aparelhos').maybeSingle();if(data&&Array.isArray(data.valor))cgFornecedores=data.valor}catch(e){}
   }
-  function cgIniciar(){cgNovo();cgCarregarFornecedores();cgRender()}
+  const LS_CG='rrprimecell_cadastro_guiado';
+  function cgIniciar(){
+    cgNovo();
+    try{const sv=JSON.parse(localStorage.getItem(LS_CG)||'null');if(sv&&sv.cg&&sv.cg.passo>0&&Date.now()-sv.em<12*3600e3)cg={...cg,...sv.cg}}catch(e){}
+    cgCarregarFornecedores();cgRender()}
   function mostrarFormCompleto(rolar){document.getElementById('ap-form-completo').style.display='';document.getElementById('cg-card').style.display='none';if(rolar!==false)document.getElementById('ap-form-completo').scrollIntoView({behavior:'smooth',block:'start'})}
   function fecharFormCompleto(){document.getElementById('ap-form-completo').style.display='none';document.getElementById('cg-card').style.display='';limparFormAparelho()}
 
@@ -3515,6 +3521,7 @@
   }
 
   function cgRender(){
+    try{cg&&cg.passo>0?localStorage.setItem(LS_CG,JSON.stringify({em:Date.now(),cg})):localStorage.removeItem(LS_CG)}catch(e){}
     document.getElementById('cg-cancelar').style.display=cg.passo>0?'':'none';
     document.getElementById('cg-passos').innerHTML=CG_PASSOS.map((n,i)=>`<div style="flex:1;text-align:center;font-size:11px;font-weight:800;color:${i<=cg.passo?'var(--brand,#1a3fa8)':'var(--muted)'}"><div style="height:5px;border-radius:4px;margin-bottom:4px;background:${i<cg.passo?'#16a34a':i===cg.passo?'var(--brand,#1a3fa8)':'var(--line)'}"></div>${n}</div>`).join('');
     const t=document.getElementById('cg-tela'),c=cg;let h='';
@@ -3809,7 +3816,92 @@
   let _conf=null,_confHoje=[];
   const _confLinha=a=>[a.nome,a.gb,a.cor].filter(Boolean).join(' · ');
   const _confDestinoDoLocal=l=>l==='loja'?'':l;
-  function _confSalvarLocal(){try{_conf?localStorage.setItem(LS_CONF,JSON.stringify(_conf)):localStorage.removeItem(LS_CONF)}catch(e){}}
+  function _confSalvarLocal(){try{_conf?localStorage.setItem(LS_CONF,JSON.stringify(_conf)):localStorage.removeItem(LS_CONF)}catch(e){}_confAgendarEnvio()}
+  // ---- Conferência compartilhada: o andamento fica no servidor (tabela conf_andamento, uma linha por local).
+  // Quem abrir a conferência do mesmo local em outro aparelho continua a mesma, e o que cada uma bipa aparece para todas.
+  const CONF_TAB='conf_andamento';
+  const _confChave=c=>c.local+(c.assist?':'+c.assist:'');
+  let _confTimer=null,_confPoll=null,_confNoServidor=false;
+  const _agoraISO=()=>new Date().toISOString();
+  function _confMesclar(a,b){ // a = deste aparelho, b = do servidor
+    if(!b)return a;
+    const r={...a};
+    if((b.iniciadaEm||'')<(a.iniciadaEm||'')){r.iniciadaEm=b.iniciadaEm;r.usuario=b.usuario}
+    r.participantes=[...new Set([...(b.participantes||[b.usuario]),...(a.participantes||[a.usuario])].filter(Boolean))];
+    const rem={...(b.removidos||{})};Object.entries(a.removidos||{}).forEach(([k,t])=>{if(!rem[k]||t>rem[k])rem[k]=t});
+    const bip={};[b.bipados||{},a.bipados||{}].forEach(m=>Object.entries(m).forEach(([k,t])=>{if(!bip[k]||t>bip[k])bip[k]=t}));
+    Object.keys(bip).forEach(k=>{if(rem[k]&&rem[k]>=bip[k])delete bip[k]});
+    const fora={...(b.foraDoLocal||{}),...(a.foraDoLocal||{})};Object.keys(fora).forEach(k=>{if(!bip[k])delete fora[k]});
+    const resp={},respEm={},ra=a.resp||{},rb=b.resp||{},ea=a.respEm||{},eb=b.respEm||{};
+    new Set([...Object.keys(ra),...Object.keys(rb),...Object.keys(ea),...Object.keys(eb)]).forEach(k=>{
+      const ta=ea[k]||'',tb=eb[k]||'';
+      if(!ta&&!tb){const v=ra[k]||rb[k];if(v)resp[k]=v;return}
+      const usaA=ta>=tb;respEm[k]=usaA?ta:tb;const v=usaA?ra[k]:rb[k];if(v)resp[k]=v;
+    });
+    Object.assign(r,{bipados:bip,removidos:rem,foraDoLocal:fora,resp,respEm});
+    return r;
+  }
+  const _confAssinatura=c=>c?JSON.stringify([c.iniciadaEm,Object.keys(c.bipados||{}).sort(),Object.entries(c.resp||{}).sort(),Object.keys(c.removidos||{}).sort(),(c.participantes||[]).slice().sort()]):'';
+  function _confAgendarEnvio(){clearTimeout(_confTimer);if(_conf&&!_conf.final)_confTimer=setTimeout(_confEnviar,250)}
+  async function _confEnviar(){
+    const c=_conf;if(!c||c.final)return;
+    try{
+      const{data}=await sbClient.from(CONF_TAB).select('dados').eq('local',_confChave(c)).maybeSingle();
+      if(_conf!==c||c.final)return;
+      if(data&&data.dados)Object.assign(c,_confMesclar(c,data.dados));
+      else if(await _confEncerradaEmOutroAparelho(c,!_confNoServidor))return;
+      const{error}=await sbClient.from(CONF_TAB).upsert({local:_confChave(c),dados:c,atualizado_em:_agoraISO()});
+      if(!error)_confNoServidor=true;
+      try{localStorage.setItem(LS_CONF,JSON.stringify(c))}catch(e){}
+      if(document.getElementById('conf-modal').classList.contains('open'))renderConferencia();
+    }catch(e){console.error(e)}
+  }
+  // chegou uma versão nova do servidor (tempo real ou consulta periódica)
+  async function _confReceber(){
+    const c=_conf;if(!c||c.final)return;
+    try{
+      const{data,error}=await sbClient.from(CONF_TAB).select('dados').eq('local',_confChave(c)).maybeSingle();
+      if(error||_conf!==c||c.final)return;
+      if(!data){if(!await _confEncerradaEmOutroAparelho(c,!_confNoServidor))_confAgendarEnvio();return}
+      _confNoServidor=true;
+      const antes=_confAssinatura(c),m=_confMesclar(c,data.dados);
+      Object.assign(c,m);
+      try{localStorage.setItem(LS_CONF,JSON.stringify(c))}catch(e){}
+      if(_confAssinatura(m)!==_confAssinatura(data.dados))_confAgendarEnvio(); // tenho algo que o servidor ainda não tem
+      if(_confAssinatura(c)!==antes&&document.getElementById('conf-modal').classList.contains('open'))renderConferencia();
+    }catch(e){console.error(e)}
+  }
+  // a linha sumiu do servidor: outra pessoa finalizou (mostra o resultado) ou descartou a conferência
+  // soSeFinalizada: a conferência nunca chegou ao servidor por este aparelho; só encerra se houver uma contagem finalizada dela
+  async function _confEncerradaEmOutroAparelho(c,soSeFinalizada){
+    const{data,error}=await sbClient.from('contagens').select('usuario,explicacao').eq('local',_confChave(c)).eq('iniciada_em',c.iniciadaEm).limit(1);
+    if(_conf!==c)return true;
+    if(error||(soSeFinalizada&&!(data&&data[0])))return false;
+    _conf=null;_confNoServidor=false;try{localStorage.removeItem(LS_CONF)}catch(e){}
+    if(data&&data[0]){mostrarResultadoConferencia(data[0].explicacao||'Conferência finalizada por '+data[0].usuario+'.');document.getElementById('conf-resultado-fb').textContent='Finalizada em outro aparelho por '+(data[0].usuario||'outra colaboradora')+'.'}
+    else{document.getElementById('conf-andamento').style.display='none';document.getElementById('conf-inicio').style.display='block';confLocalMudou();alert('Esta conferência foi descartada em outro aparelho.')}
+    return true;
+  }
+  function _confIniciarSync(){clearInterval(_confPoll);_confPoll=setInterval(()=>{if(document.visibilityState==='visible')_confReceber()},5000)}
+  // conferências em andamento (de qualquer aparelho), para continuar de onde parou
+  async function _confListarAndamento(){
+    const box=document.getElementById('conf-em-andamento');if(!box)return;
+    const{data}=await sbClient.from(CONF_TAB).select('local,dados,atualizado_em').order('atualizado_em',{ascending:false});
+    const linhas=(data||[]).filter(r=>r.dados&&!r.dados.final);
+    box.innerHTML=linhas.length?'<p class="fieldset-title" style="margin:0 0 6px">Conferências em andamento</p>'+linhas.map(r=>{const d=r.dados,nome=(CONF_LOCAIS[d.local]||d.local)+(d.assist?' · '+d.assist:'');
+      return `<button type="button" class="btn ghost" style="width:100%;text-align:left;margin:0 0 6px" onclick="continuarConferenciaRemota('${esc(r.local).replace(/'/g,"\\'")}')"><b>${esc(nome)}</b> · ${Object.keys(d.bipados||{}).length} bipados<br><span style="font-size:12px;color:var(--muted)">Começou ${esc(d.usuario||'')} em ${esc(apDH(d.iniciadaEm))} · toque para continuar</span></button>`}).join(''):'';
+  }
+  async function continuarConferenciaRemota(chave){
+    const usuario=document.getElementById('conf-usuario').value;
+    if(!usuario){alert('Selecione, acima, quem está conferindo.');return}
+    const{data}=await sbClient.from(CONF_TAB).select('dados').eq('local',chave).maybeSingle();
+    if(!data){alert('Essa conferência já foi finalizada.');_confListarAndamento();return}
+    _conf=_confMesclar({...data.dados,participantes:[...(data.dados.participantes||[data.dados.usuario]),usuario]},data.dados);
+    _conf.participantes=[...new Set([...(data.dados.participantes||[data.dados.usuario]),usuario])];
+    _confNoServidor=true;_confSalvarLocal();_confIniciarSync();
+    document.getElementById('conf-inicio').style.display='none';document.getElementById('conf-andamento').style.display='block';
+    carregarAparelhos(false);renderConferencia();
+  }
   function _confNoLocal(a,local,assist){
     if(statusInfo(a).cat==='concluido')return false;
     const d=a.destino||'';
@@ -3832,7 +3924,8 @@
     document.getElementById('conf-resultado').style.display='none';
     document.getElementById('conf-inicio').style.display=_conf?'none':'block';
     document.getElementById('conf-andamento').style.display=_conf?'block':'none';
-    if(_conf){renderConferencia();carregarAparelhos(false);return}
+    if(_conf){renderConferencia();carregarAparelhos(false);_confIniciarSync();_confReceber();return}
+    _confListarAndamento();
     const u=document.getElementById('fechamento-usuario')?.value||obterUsuarioAtual();
     if(u){const sel=document.getElementById('conf-usuario');if(![...sel.options].some(o=>o.value===u))sel.add(new Option(u,u));sel.value=u}
     if(local)document.getElementById('conf-local').value=local;
@@ -3849,16 +3942,20 @@
     const assist=local==='assistencia'?document.getElementById('conf-assist').value:'';
     if(!usuario){alert('Selecione quem está conferindo.');return}
     carregarAparelhos(false); // busca a lista mais nova sem atrasar a câmera; a conferência se atualiza quando chegar
-    _conf={local,assist,usuario,iniciadaEm:new Date().toISOString(),bipados:{},foraDoLocal:{},resp:{}};
-    _confSalvarLocal();
+    _conf={local,assist,usuario,participantes:[usuario],iniciadaEm:new Date().toISOString(),bipados:{},foraDoLocal:{},resp:{},respEm:{},removidos:{}};
+    _confNoServidor=false;
+    _confSalvarLocal(); // se outra pessoa já estiver conferindo este local, as duas listas se juntam numa só
+    _confIniciarSync();
     document.getElementById('conf-inicio').style.display='none';
     document.getElementById('conf-andamento').style.display='block';
     renderConferencia();
     abrirScanner('conferencia');
   }
   function cancelarConferencia(){
-    if(!_conf||!confirm('Descartar esta conferência? O que foi bipado será perdido.'))return;
-    _conf=null;_confSalvarLocal();
+    if(!_conf||!confirm('Descartar esta conferência? O que foi bipado será perdido para todas as colaboradoras.'))return;
+    const chave=_confChave(_conf);
+    _conf=null;_confNoServidor=false;_confSalvarLocal();clearInterval(_confPoll);
+    sbClient.from(CONF_TAB).delete().eq('local',chave).then(()=>{},()=>{});
     document.getElementById('conf-andamento').style.display='none';document.getElementById('conf-inicio').style.display='block';
     confLocalMudou();
   }
@@ -3909,13 +4006,14 @@
       _conf.resp[chave]={destino:valor,nome:r.valor,acao:valor};
     }else if(valor==='')delete _conf.resp[chave];
     else _conf.resp[chave]={destino:valor==='aqui'?_confDestinoDoLocal(_conf.local):valor==='loja'?'':valor,nome:valor==='aqui'&&_conf.local==='assistencia'?(_conf.assist||''):'',acao:valor};
+    (_conf.respEm=_conf.respEm||{})[chave]=_agoraISO();
     _confSalvarLocal();renderConferencia();
   }
-  function confRemoverBipado(imei){if(!_conf)return;delete _conf.bipados[imei];delete _conf.foraDoLocal[imei];delete _conf.resp['s:'+imei];_confSalvarLocal();renderConferencia()}
+  function confRemoverBipado(imei){if(!_conf)return;const t=_agoraISO();delete _conf.bipados[imei];delete _conf.foraDoLocal[imei];delete _conf.resp['s:'+imei];(_conf.removidos=_conf.removidos||{})[imei]=t;(_conf.respEm=_conf.respEm||{})['s:'+imei]=t;_confSalvarLocal();renderConferencia()}
   function _confPendencias(){
     if(_conf.final)return{..._conf.final,semResp:0};
     const esp=_confEsperados(),b=_conf.bipados;
-    const falta=esp.filter(a=>!b[a.imei]),fora=Object.entries(_conf.foraDoLocal);
+    const falta=esp.filter(a=>!b[a.imei]),fora=Object.entries(_conf.foraDoLocal).filter(([i])=>!esp.some(a=>a.imei===i));
     const semResp=falta.filter(a=>!_conf.resp['f:'+a.imei]).length+fora.filter(([i,f])=>!f.id||!_conf.resp['s:'+i]).length;
     return{esp,falta,fora,semResp};
   }
@@ -3996,6 +4094,8 @@
     const c=_conf;
     const fb=document.getElementById('conf-feedback'),btnF=document.getElementById('conf-finalizar');
     if(!c.final){
+      await _confReceber();
+      if(_conf!==c)return; // finalizada ou descartada em outro aparelho
       await carregarAparelhos(false);
       if(_conf!==c)return;
       const{esp:e0,falta:f0,fora:o0,semResp}=_confPendencias();
@@ -4021,13 +4121,14 @@
       for(const [imei,f] of fora){const r=c.resp['s:'+imei];if(r&&r.acao==='aqui'){const it=getAparelhos().find(a=>a.id===f.id);if(it&&(it.destino||'')!==r.destino)await _confMover(it,r.destino,r.nome,c.usuario)}}
     }catch(e){console.error(e);fb.textContent='Erro ao atualizar ('+(e.message||e)+'). Verifique a internet e toque em Finalizar de novo.';btnF.disabled=false;return}
     const texto=_confTexto(c,esp,falta,fora);
-    const reg={local:c.local+(c.assist?':'+c.assist:''),usuario:c.usuario,iniciada_em:c.iniciadaEm,finalizada_em:new Date().toISOString(),esperados:esp.length,bipados:Object.keys(c.bipados).length,
+    const reg={local:c.local+(c.assist?':'+c.assist:''),usuario:(c.participantes&&c.participantes.length>1)?c.participantes.join(' e '):c.usuario,iniciada_em:c.iniciadaEm,finalizada_em:new Date().toISOString(),esperados:esp.length,bipados:Object.keys(c.bipados).length,
       faltando:falta.map(a=>({imei:a.imei,nome:a.nome,gb:a.gb,cor:a.cor,resposta:c.resp['f:'+a.imei]})),
       sobrando:fora.map(([imei,f])=>({imei,...f,resposta:c.resp['s:'+imei]||null})),explicacao:texto};
     const{data,error}=await sbClient.from('contagens').insert(reg).select('id').maybeSingle();
     if(error){console.error(error);fb.textContent='Não consegui salvar a conferência ('+error.message+'). Toque em Finalizar de novo.';btnF.disabled=false;return}
     if(data)await sbClient.from('contagem_itens').insert(Object.entries(c.bipados).map(([imei,em])=>({contagem_id:data.id,imei,bipado_em:em})));
-    _conf=null;_confSalvarLocal();
+    _conf=null;_confNoServidor=false;_confSalvarLocal();clearInterval(_confPoll);
+    sbClient.from(CONF_TAB).delete().eq('local',reg.local).then(()=>{},()=>{});
     document.getElementById('conf-andamento').style.display='none';
     mostrarResultadoConferencia(texto);renderAparelhos();
     if(document.getElementById('tab-fechamento').classList.contains('active'))gerarFechamentoDia();
@@ -5218,5 +5319,89 @@
 })();
 </script>
 <!-- /BIA:SCRIPT -->
+<script>
+// =====================================================================
+// NADA SE PERDE AO ATUALIZAR A PÁGINA + TUDO AO VIVO PARA TODAS
+// - O que está digitado/escolhido nas abas, a aba aberta, a edição em andamento,
+//   o cadastro passo a passo e a conferência são guardados neste aparelho e voltam sozinhos.
+// - Mudanças feitas por qualquer colaboradora aparecem para todas sem atualizar a página.
+// =====================================================================
+(function(){
+  const LS_RASCUNHO='rrprimecell_rascunho_v1',VALIDADE=12*3600e3;
+  const AREAS=['tab-simulador','tab-atalhos','tab-aparelhos','tab-fechamento','conf-inicio'];
+  const campoOk=el=>el.id&&!['password','file','hidden','button','submit'].includes(el.type)&&!el.closest('#admin-modal');
+  function coletar(){
+    const campos={},radios={};
+    AREAS.forEach(a=>{const box=document.getElementById(a);if(!box)return;
+      box.querySelectorAll('input,select,textarea').forEach(el=>{
+        if(el.type==='radio'){if(el.checked&&el.name)radios[el.name]=el.value;return}
+        if(!campoOk(el))return;
+        campos[el.id]=el.type==='checkbox'?!!el.checked:el.value;
+      });
+    });
+    const aba=(document.querySelector('.tab-pane.active')||{}).id||'';
+    const formCompleto=(document.getElementById('ap-form-completo')||{style:{}}).style.display!=='none';
+    const atalhos=(document.getElementById('at-resultado')||{style:{}}).style.display==='block';
+    return{em:Date.now(),campos,radios,aba,formCompleto,atalhos,editId:typeof _apEditandoId!=='undefined'?_apEditandoId:null,scroll:window.scrollY};
+  }
+  function salvar(){try{localStorage.setItem(LS_RASCUNHO,JSON.stringify(coletar()))}catch(e){}}
+  function aplicarCampos(r,filtro){
+    Object.entries(r.campos||{}).forEach(([id,v])=>{
+      if(filtro&&!filtro(id))return;
+      const el=document.getElementById(id);if(!el||!campoOk(el))return;
+      if(el.type==='checkbox'){if(el.checked!==!!v){el.checked=!!v;el.dispatchEvent(new Event('change',{bubbles:true}))}return}
+      if(el.tagName==='SELECT'&&v&&![...el.options].some(o=>o.value===v))return;
+      if(el.value!==v){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}
+    });
+  }
+  function aplicarRadios(r){
+    Object.entries(r.radios||{}).forEach(([nome,v])=>{
+      const el=[...document.getElementsByName(nome)].find(x=>x.value===v);
+      if(el&&!el.checked){el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}))}
+    });
+  }
+  let r=null;
+  try{r=JSON.parse(localStorage.getItem(LS_RASCUNHO)||'null');if(r&&Date.now()-r.em>VALIDADE)r=null}catch(e){r=null}
+  window._rascunhoEdicao=r&&r.editId?r:null;
+  // edição de aparelho em andamento: volta quando a lista de aparelhos chegar
+  window._rascunhoRetomarEdicao=function(){
+    const rr=window._rascunhoEdicao;if(!rr)return;
+    if(!getAparelhos().some(a=>a.id===rr.editId)){if(!_apCarregando&&getAparelhos().length)window._rascunhoEdicao=null;return}
+    window._rascunhoEdicao=null;
+    editarAparelho(rr.editId);
+    aplicarCampos(rr,id=>id.startsWith('ap-'));aplicarRadios({radios:{'ap-tipo':(rr.radios||{})['ap-tipo']}});
+  };
+  document.addEventListener('DOMContentLoaded',()=>{
+    if(r){
+      if(r.aba&&r.aba!=='tab-simulador'){const nome=r.aba.replace(/^tab-/,'');const btn=[...document.querySelectorAll('.tab-btn')].find(b=>(b.getAttribute('onclick')||'').includes(`'${nome}'`));if(btn&&nome!=='comissao')trocarTab(nome,btn)}
+      aplicarRadios(r);
+      aplicarCampos(r,id=>!(r.editId&&id.startsWith('ap-')));
+      if(r.formCompleto&&typeof mostrarFormCompleto==='function')mostrarFormCompleto(false);
+      if(r.atalhos&&document.getElementById('at-tabela').value.trim())try{processarTabela()}catch(e){}
+      if(r.editId)window._rascunhoRetomarEdicao();
+      if(r.scroll)setTimeout(()=>window.scrollTo(0,r.scroll),700);
+    }
+    // conferência que estava aberta continua aberta
+    try{if(localStorage.getItem(LS_CONF))setTimeout(()=>abrirConferencia(),300)}catch(e){}
+    setInterval(salvar,1500);
+    document.addEventListener('input',salvar,true);document.addEventListener('change',salvar,true);
+    window.addEventListener('pagehide',salvar);
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')salvar()});
+
+    // ---- ao vivo
+    let tFech=null;
+    const fechAberto=()=>document.getElementById('tab-fechamento').classList.contains('active');
+    const refazerFechamento=()=>{clearTimeout(tFech);tFech=setTimeout(()=>{if(fechAberto()&&_fechamentoTexto)gerarFechamentoDia();else carregarConferenciasHoje()},1500)};
+    sbClient.channel('aparelhos-fechamento').on('postgres_changes',{event:'*',schema:'public',table:'aparelhos'},refazerFechamento).subscribe();
+    sbClient.channel('contagens-changes').on('postgres_changes',{event:'*',schema:'public',table:'contagens'},refazerFechamento).subscribe();
+    sbClient.channel('conf-andamento-changes').on('postgres_changes',{event:'*',schema:'public',table:'conf_andamento'},()=>{
+      if(_conf)_confReceber();
+      const ini=document.getElementById('conf-inicio');if(ini&&ini.style.display!=='none'&&document.getElementById('conf-modal').classList.contains('open'))_confListarAndamento();
+    }).subscribe();
+    // segurança extra: se o tempo real cair (celular em segundo plano, internet oscilando), confere a cada 30 s
+    setInterval(()=>{if(document.visibilityState!=='visible')return;carregarAparelhos(false);if(fechAberto())carregarConferenciasHoje()},30000);
+  });
+})();
+</script>
 </body>
 </html>
