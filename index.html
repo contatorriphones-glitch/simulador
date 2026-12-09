@@ -3995,7 +3995,7 @@
       const outro=getAparelhos().filter(a=>a.imei===imei).sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0))[0];
       if(outro){
         _conf.foraDoLocal[imei]={id:outro.id,onde:localEtiqueta(outro),modelo:_confLinha(outro),cliente:outro.tipo==='cliente'};
-        st.textContent=`ℹ️ Este é de "${localEtiqueta(outro)}": fica separado e não conta aqui.`;
+        st.textContent=`⚠️ No sistema este é de "${localEtiqueta(outro)}". Responda na lista se ele está aqui.`;
         st.style.color='#b45309';if(navigator.vibrate)navigator.vibrate([80,60,80]);
       }else{
         // não está na lista deste celular: pode ser lista ainda carregando ou desatualizada → pergunta direto ao banco
@@ -4013,9 +4013,9 @@
     if(!_conf||!_conf.bipados[imei])return;
     if(a&&!_apCache.some(x=>x.id===a.id)){_apCache.push(a);renderAparelhos()}
     if(a&&_confEsperados().some(x=>x.imei===imei)){delete _conf.foraDoLocal[imei];if(st)st.textContent='✅ '+_confLinha(a)+' (…'+imei.slice(-6)+')',st.style.color='#15803d'}
-    else if(a){_conf.foraDoLocal[imei]={id:a.id,onde:localEtiqueta(a),modelo:_confLinha(a),cliente:a.tipo==='cliente'};if(st){st.textContent=`ℹ️ Este é de "${localEtiqueta(a)}": fica separado e não conta aqui.`;st.style.color='#b45309'}}
+    else if(a){_conf.foraDoLocal[imei]={id:a.id,onde:localEtiqueta(a),modelo:_confLinha(a),cliente:a.tipo==='cliente'};if(st){st.textContent=`⚠️ No sistema este é de "${localEtiqueta(a)}". Responda na lista se ele está aqui.`;st.style.color='#b45309'}}
     else if(falhou){_conf.foraDoLocal[imei]={id:null,onde:'VERIFICANDO',modelo:''};if(st){st.textContent='⚠️ Sem internet para conferir este aparelho; vou tentar de novo.';st.style.color='#b45309'}setTimeout(()=>_confVerificarNoBanco(imei),4000)}
-    else{_conf.foraDoLocal[imei]={id:null,onde:'SEM CADASTRO',modelo:''};if(st){st.textContent='➕ Este IMEI não está cadastrado no sistema. Fica separado; dá para cadastrar depois.';st.style.color='#b45309'}if(navigator.vibrate)navigator.vibrate([80,60,80])}
+    else{_conf.foraDoLocal[imei]={id:null,onde:'SEM CADASTRO',modelo:''};if(st){st.textContent='➕ Este IMEI não está cadastrado. Cadastre na lista (obrigatório) ou tire se foi engano.';st.style.color='#b45309'}if(navigator.vibrate)navigator.vibrate([80,60,80])}
     _confSalvarLocal();renderConferencia();
   }
   function _confRegistrarCadastro(reg){
@@ -4052,7 +4052,7 @@
     _confSalvarLocal();renderConferencia();
   }
   function confRemoverBipado(imei){if(!_conf)return;const t=_agoraISO();delete _conf.bipados[imei];delete _conf.foraDoLocal[imei];delete _conf.resp['s:'+imei];(_conf.removidos=_conf.removidos||{})[imei]=t;(_conf.respEm=_conf.respEm||{})['s:'+imei]=t;_confSalvarLocal();renderConferencia()}
-  const _confVerificando={};let _confForaAberto=false;
+  const _confVerificando={};
   function _confPendencias(){
     if(_conf.final)return{..._conf.final,semResp:0};
     const esp=_confEsperados(),b=_conf.bipados;
@@ -4067,7 +4067,7 @@
       if(f.onde==='VERIFICANDO'&&!_confVerificando[i]){_confVerificando[i]=1;setTimeout(()=>{delete _confVerificando[i];_confVerificarNoBanco(i)},0)}
       return[i,f];
     }).filter(Boolean);
-    const semResp=falta.filter(a=>!_conf.resp['f:'+a.imei]).length+fora.filter(([i,f])=>!f.id&&f.onde==='VERIFICANDO').length;
+    const semResp=falta.filter(a=>!_conf.resp['f:'+a.imei]).length+fora.filter(([i,f])=>!f.id||!_conf.resp['s:'+i]).length;
     return{esp,falta,fora,semResp};
   }
   function renderConferencia(){
@@ -4085,18 +4085,21 @@
     if(semResp)h+=`<div class="feedback error" style="display:block;margin:8px 0">Faltam <b>${semResp}</b> resposta(s) para poder finalizar.</div>`;
     h+=`<p class="fieldset-title" style="margin:12px 0 4px;color:var(--danger)">❌ Não bipados (${falta.length})</p>`;
     h+=falta.map(a=>item(a,sel('f:'+a.imei,opsFalta,_conf.resp['f:'+a.imei]||null),a.tipo==='cliente')).join('')||'<div style="font-size:13px;color:var(--muted)">Nada faltando 🎉</div>';
-    h+=`<p class="fieldset-title" style="margin:16px 0 4px;color:#15803d">✅ Conferidos (${ok.length})</p>`+ok.map(a=>item(a,`<div style="margin-top:4px">${btn('🏷️ Etiqueta',`abrirEtiquetaPorId('${a.id}')`)}</div>`,a.tipo==='cliente')).join('');
     if(fora.length){
-      // aparelhos de OUTRO estoque bipados aqui: ficam separados, não contam nesta contagem e não travam a finalização
+      // aparelhos de OUTRO estoque bipados aqui: não contam nesta contagem, mas cada um precisa de resposta (trava de segurança)
       const destinoNome=CONF_LOCAIS[_conf.local].replace(/^\S+\s/,'');
-      h+=`<details style="margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:8px 12px" ${_confForaAberto?'open':''} ontoggle="_confForaAberto=this.open"><summary style="cursor:pointer;font-weight:800;font-size:13px;color:var(--muted)">📦 Bipados que são de outro estoque — não contam aqui (${fora.length})</summary><div style="font-size:12px;color:var(--muted);margin:6px 0">Só mexa se o aparelho for mesmo deste estoque: toque em <b>Mover para ${esc(destinoNome)}</b>. Senão, pode ignorar.</div>`;
+      const pend=fora.filter(([i,f])=>!f.id||!_conf.resp['s:'+i]).length;
+      h+=`<div style="margin-top:16px;border:2px solid ${pend?'var(--danger)':'#16a34a'};border-radius:12px;padding:8px 12px"><p class="fieldset-title" style="margin:4px 0;color:${pend?'var(--danger)':'#15803d'}">⚠️ Bipados que no sistema são de outro estoque (${fora.length})${pend?` · faltam ${pend} resposta(s)`:''}</p><div style="font-size:12px;color:var(--muted);margin:0 0 6px">Eles não entram na contagem de ${esc(destinoNome)}. Para cada um, diga se ele <b>está aqui</b> (o sistema muda para ${esc(destinoNome)}) ou se <b>não é daqui</b>.</div>`;
       h+=fora.map(([imei,f])=>{
-        if(!f.id&&f.onde==='VERIFICANDO')return item({nome:'🔎 Procurando no sistema…',imei},`<div style="display:flex;gap:6px;margin-top:6px">${btn('Tirar da lista',`confRemoverBipado('${imei}')`)}</div>`);
-        if(!f.id)return item({nome:'Sem cadastro no sistema',imei},`<div style="display:flex;gap:6px;margin-top:6px">${btn('➕ Cadastrar agora',`cadastrarDaConferencia('${imei}')`)}${btn('Tirar da lista',`confRemoverBipado('${imei}')`)}</div>`);
-        const r=_conf.resp['s:'+imei],vai=r&&r.acao==='aqui';
-        return item({nome:f.modelo,imei},`<div style="font-size:12px;color:#b45309;margin-top:2px">No sistema: <b>${esc(f.onde)}</b>${vai?` → <b style="color:#15803d">vai para ${esc(destinoNome)} ao finalizar</b>`:''}</div><div style="display:flex;gap:6px;margin-top:6px">${vai?btn('Desfazer',`confResponder('s:${imei}','')`):btn('📍 Mover para '+esc(destinoNome),`confResponder('s:${imei}','aqui')`)}${btn('Tirar da lista',`confRemoverBipado('${imei}')`)}</div>`,f.cliente);
-      }).join('')+'</details>';
+        if(!f.id&&f.onde==='VERIFICANDO')return item({nome:'🔎 Procurando no sistema…',imei},`<div style="display:flex;gap:6px;margin-top:6px">${btn('Bipado por engano',`confRemoverBipado('${imei}')`)}</div>`);
+        if(!f.id)return item({nome:'Sem cadastro no sistema',imei},`<div style="font-size:12px;color:var(--danger);margin-top:2px">Obrigatório: cadastre ou tire da lista.</div><div style="display:flex;gap:6px;margin-top:6px">${btn('➕ Cadastrar agora',`cadastrarDaConferencia('${imei}')`)}${btn('Bipado por engano',`confRemoverBipado('${imei}')`)}</div>`);
+        const r=_conf.resp['s:'+imei],ac=r&&r.acao;
+        const status=ac==='aqui'?`<b style="color:#15803d">✓ Está aqui: vai para ${esc(destinoNome)} ao finalizar</b>`:ac==='engano'?`<b style="color:#15803d">✓ Não é daqui: continua em ${esc(f.onde)}</b>`:`<b style="color:var(--danger)">⚠️ Responda: está aqui ou não?</b>`;
+        const botoes=ac?btn('Desfazer',`confResponder('s:${imei}','')`):btn('📍 Está aqui (mover para '+esc(destinoNome)+')',`confResponder('s:${imei}','aqui')`)+btn('↩️ Não é daqui',`confResponder('s:${imei}','engano')`);
+        return item({nome:f.modelo,imei},`<div style="font-size:12px;color:#b45309;margin-top:2px">No sistema: <b>${esc(f.onde)}</b></div><div style="font-size:12px;margin-top:2px">${status}</div><div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">${botoes}</div>`,f.cliente);
+      }).join('')+'</div>';
     }
+    h+=`<p class="fieldset-title" style="margin:16px 0 4px;color:#15803d">✅ Conferidos (${ok.length})</p>`+ok.map(a=>item(a,`<div style="margin-top:4px">${btn('🏷️ Etiqueta',`abrirEtiquetaPorId('${a.id}')`)}</div>`,a.tipo==='cliente')).join('');
     document.getElementById('conf-listas').innerHTML=h;
     const fin=document.getElementById('conf-finalizar');fin.disabled=!!semResp;fin.style.opacity=semResp?'.5':'1';
     fin.textContent=semResp?`Responda ${semResp} pendência(s)`:'✓ Finalizar conferência';
