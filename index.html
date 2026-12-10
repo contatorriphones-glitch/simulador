@@ -1737,6 +1737,7 @@
   }
   async function carregarAparelhos(mostrarErro){
     _apCarregando=true;
+    await aparelhosMudaram(); // guarda a "assinatura" antes de carregar: a próxima verificação só recarrega se mudar de novo
     const{data,error}=await _buscarTodosAparelhos();
     _apCarregando=false;
     if(error){console.error(error);if(mostrarErro!==false)mostrarApFeedback('error','Não foi possível carregar os aparelhos. Verifique sua internet.');return}
@@ -1744,6 +1745,7 @@
     renderAparelhos();
     if(typeof _conf!=='undefined'&&_conf&&!_conf.final)renderConferencia();
     if(window._rascunhoEdicao)window._rascunhoRetomarEdicao();
+    if(window._refazerFechamento)window._refazerFechamento();
   }
 
   function hojeISO(){return new Date().toISOString().slice(0,10)}
@@ -3849,7 +3851,8 @@
     if(!c||c.final)return c;
     const lim=new Date(Date.now()-CONF_VALIDADE).toISOString();
     if((c.iniciadaEm||'')>=lim)return c;
-    const r={...c,bipados:{},foraDoLocal:{},resp:{},respEm:{},removidos:{}};
+    const r={...c,bipados:{},manuais:{},foraDoLocal:{},resp:{},respEm:{},removidos:{}};
+    Object.entries(c.manuais||{}).forEach(([k,t])=>{if(t>=lim)r.manuais[k]=t});
     Object.entries(c.bipados||{}).forEach(([k,t])=>{if(t>=lim){r.bipados[k]=t;if(c.foraDoLocal&&c.foraDoLocal[k])r.foraDoLocal[k]=c.foraDoLocal[k]}});
     Object.entries(c.respEm||{}).forEach(([k,t])=>{if(t>=lim){r.respEm[k]=t;if(c.resp&&c.resp[k])r.resp[k]=c.resp[k]}});
     Object.entries(c.removidos||{}).forEach(([k,t])=>{if(t>=lim)r.removidos[k]=t});
@@ -3873,10 +3876,12 @@
       if(!ta&&!tb){const v=ra[k]||rb[k];if(v)resp[k]=v;return}
       const usaA=ta>=tb;respEm[k]=usaA?ta:tb;const v=usaA?ra[k]:rb[k];if(v)resp[k]=v;
     });
-    Object.assign(r,{bipados:bip,removidos:rem,foraDoLocal:fora,resp,respEm});
+    const man={};[b.manuais||{},a.manuais||{}].forEach(m=>Object.entries(m).forEach(([k,t])=>{if(!man[k]||t>man[k])man[k]=t}));
+    Object.keys(man).forEach(k=>{if(rem['m:'+k]&&rem['m:'+k]>=man[k])delete man[k]});
+    Object.assign(r,{bipados:bip,manuais:man,removidos:rem,foraDoLocal:fora,resp,respEm});
     return r;
   }
-  const _confAssinatura=c=>c?JSON.stringify([c.iniciadaEm,Object.keys(c.bipados||{}).sort(),Object.entries(c.resp||{}).sort(),Object.keys(c.removidos||{}).sort(),(c.participantes||[]).slice().sort()]):'';
+  const _confAssinatura=c=>c?JSON.stringify([c.iniciadaEm,Object.keys(c.bipados||{}).sort(),Object.keys(c.manuais||{}).sort(),Object.entries(c.resp||{}).sort(),Object.keys(c.removidos||{}).sort(),(c.participantes||[]).slice().sort()]):'';
   function _confAgendarEnvio(){clearTimeout(_confTimer);if(_conf&&!_conf.final)_confTimer=setTimeout(_confEnviar,250)}
   async function _confEnviar(alvo){
     const c=alvo||_conf;if(!c||c.final)return;
@@ -3919,7 +3924,7 @@
     else{document.getElementById('conf-andamento').style.display='none';document.getElementById('conf-inicio').style.display='block';confLocalMudou();alert('Esta conferência foi descartada em outro aparelho.')}
     return true;
   }
-  function _confIniciarSync(){clearInterval(_confPoll);_confPoll=setInterval(()=>{if(document.visibilityState==='visible')_confReceber()},5000)}
+  function _confIniciarSync(){clearInterval(_confPoll);_confPoll=setInterval(async()=>{if(document.visibilityState!=='visible')return;_confReceber();if(await aparelhosMudaram())carregarAparelhos(false)},5000)}
   // conferências em andamento (de qualquer aparelho), para continuar de onde parou
   async function _confListarAndamento(){
     const box=document.getElementById('conf-em-andamento');if(!box)return;
@@ -3951,8 +3956,10 @@
   function _confEsperados(){
     if(!_conf)return[];
     const todos=getAparelhos(),ultima={};
-    todos.forEach(a=>{if(!a.imei)return;const u=ultima[a.imei];if(!u||Number(a.criadoEm||0)>=Number(u.criadoEm||0))ultima[a.imei]=a});
-    return todos.filter(a=>(!a.imei||ultima[a.imei]===a)&&_confNoLocal(a,_conf.local,_conf.assist));
+    // só IMEI de verdade junta passagens; "NAO LIGA", "SERIAL:..." etc. são aparelhos diferentes
+    const imeiReal=i=>/^\d{14,16}$/.test(String(i||''));
+    todos.forEach(a=>{if(!imeiReal(a.imei))return;const u=ultima[a.imei];if(!u||Number(a.criadoEm||0)>=Number(u.criadoEm||0))ultima[a.imei]=a});
+    return todos.filter(a=>(!imeiReal(a.imei)||ultima[a.imei]===a)&&_confNoLocal(a,_conf.local,_conf.assist));
   }
   function _confNomesAssist(){return [...new Set(getAparelhos().filter(a=>a.destino==='assistencia'&&statusInfo(a).cat!=='concluido').map(a=>cgNorm(a.assistenciaNome)||'SEM NOME'))].sort()}
   function abrirConferencia(local){
@@ -3984,7 +3991,7 @@
     const assist=local==='assistencia'?document.getElementById('conf-assist').value:'';
     if(!usuario){alert('Selecione quem está conferindo.');return}
     carregarAparelhos(false); // busca a lista mais nova sem atrasar a câmera; a conferência se atualiza quando chegar
-    _conf={local,assist,usuario,participantes:[usuario],iniciadaEm:new Date().toISOString(),bipados:{},foraDoLocal:{},resp:{},respEm:{},removidos:{}};
+    _conf={local,assist,usuario,participantes:[usuario],iniciadaEm:new Date().toISOString(),bipados:{},manuais:{},foraDoLocal:{},resp:{},respEm:{},removidos:{}};
     _confNoServidor=false;
     _confSalvarLocal(); // se outra pessoa já estiver conferindo este local, as duas listas se juntam numa só
     _confIniciarSync();
@@ -4079,10 +4086,13 @@
   }
   function confRemoverBipado(imei){if(!_conf)return;const t=_agoraISO();delete _conf.bipados[imei];delete _conf.foraDoLocal[imei];delete _conf.resp['s:'+imei];(_conf.removidos=_conf.removidos||{})[imei]=t;(_conf.respEm=_conf.respEm||{})['s:'+imei]=t;_confSalvarLocal();renderConferencia()}
   const _confVerificando={},_confPerguntou={};
+  const _confOk=(c,a)=>!!((c.bipados||{})[a.imei]||(c.manuais||{})[a.id]);
+  function confAquiSemBipe(id){if(!_conf)return;(_conf.manuais=_conf.manuais||{})[id]=_agoraISO();_confSalvarLocal();renderConferencia()}
+  function confDesfazerSemBipe(id){if(!_conf)return;delete (_conf.manuais||{})[id];(_conf.removidos=_conf.removidos||{})['m:'+id]=_agoraISO();_confSalvarLocal();renderConferencia()}
   function _confPendencias(){
     if(_conf.final)return{..._conf.final,semResp:0};
     const esp=_confEsperados(),b=_conf.bipados;
-    const falta=esp.filter(a=>!b[a.imei]);
+    const falta=esp.filter(a=>!_confOk(_conf,a));
     const fora=Object.entries(_conf.foraDoLocal).filter(([i])=>!esp.some(a=>a.imei===i)).map(([i,f])=>{
       const a=getAparelhos().filter(x=>x.imei===i).sort((x,y)=>Number(y.criadoEm||0)-Number(x.criadoEm||0))[0];
       if(a){
@@ -4099,7 +4109,7 @@
   function renderConferencia(){
     if(!_conf)return;
     const{esp,falta,fora,semResp}=_confPendencias(),b=_conf.bipados;
-    const ok=esp.filter(a=>b[a.imei]);
+    const ok=esp.filter(a=>_confOk(_conf,a));
     const nomeLocal=CONF_LOCAIS[_conf.local]+(_conf.assist?' · '+_conf.assist:'');
     document.getElementById('conf-contador').textContent=`${ok.length} de ${esp.length}`;
     document.getElementById('conf-ultimo').innerHTML=`<b>${esc(nomeLocal)}</b> · ${esc(_conf.usuario)} · desde ${new Date(_conf.iniciadaEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`;
@@ -4110,7 +4120,7 @@
     let h='';
     if(semResp)h+=`<div class="feedback error" style="display:block;margin:8px 0">Faltam <b>${semResp}</b> resposta(s) para poder finalizar.</div>`;
     h+=`<p class="fieldset-title" style="margin:12px 0 4px;color:var(--danger)">❌ Não bipados (${falta.length})</p>`;
-    h+=falta.map(a=>item(a,sel('f:'+a.imei,opsFalta,_conf.resp['f:'+a.imei]||null),a.tipo==='cliente')).join('')||'<div style="font-size:13px;color:var(--muted)">Nada faltando 🎉</div>';
+    h+=falta.map(a=>item(a,`<div style="display:flex;gap:6px;margin-top:6px">${btn('✅ Está aqui (conferi sem bipar)',`confAquiSemBipe('${a.id}')`)}</div>`+sel('f:'+a.imei,opsFalta,_conf.resp['f:'+a.imei]||null),a.tipo==='cliente')).join('')||'<div style="font-size:13px;color:var(--muted)">Nada faltando 🎉</div>';
     if(fora.length){
       // aparelhos de OUTRO estoque bipados aqui: não contam nesta contagem, mas cada um precisa de resposta (trava de segurança)
       const destinoNome=CONF_LOCAIS[_conf.local].replace(/^\S+\s/,'');
@@ -4125,7 +4135,7 @@
         return item({nome:f.modelo,imei},`<div style="font-size:12px;color:#b45309;margin-top:2px">No sistema: <b>${esc(f.onde)}</b></div><div style="font-size:12px;margin-top:2px">${status}</div><div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">${botoes}</div>`,f.cliente);
       }).join('')+'</div>';
     }
-    h+=`<p class="fieldset-title" style="margin:16px 0 4px;color:#15803d">✅ Conferidos (${ok.length})</p>`+ok.map(a=>item(a,`<div style="margin-top:4px">${btn('🏷️ Etiqueta',`abrirEtiquetaPorId('${a.id}')`)}</div>`,a.tipo==='cliente')).join('');
+    h+=`<p class="fieldset-title" style="margin:16px 0 4px;color:#15803d">✅ Conferidos (${ok.length})</p>`+ok.map(a=>item(a,`<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">${(_conf.manuais||{})[a.id]&&!_conf.bipados[a.imei]?`<span style="font-size:12px;color:#15803d;font-weight:700;align-self:center">✓ conferido sem bipe</span>${btn('Desfazer',`confDesfazerSemBipe('${a.id}')`)}`:''}${btn('🏷️ Etiqueta',`abrirEtiquetaPorId('${a.id}')`)}</div>`,a.tipo==='cliente')).join('');
     document.getElementById('conf-listas').innerHTML=h;
     const fin=document.getElementById('conf-finalizar');fin.disabled=!!semResp;fin.style.opacity=semResp?'.5':'1';
     fin.textContent=semResp?`Responda ${semResp} pendência(s)`:'✓ Finalizar conferência';
@@ -4136,7 +4146,7 @@
     const agora=new Date();
     const corTxt=a=>{const ci=detectarCor(a.cor);return ci?ci.emoji+' ':(a.cor?a.cor+' ':'')};
     const ordenar=(a,b)=>{const ia=indiceModelo(a.nome),ib=indiceModelo(b.nome);if(ia!==ib)return ia-ib;return gbNum(a.gb)-gbNum(b.gb)||(a.nome||'').localeCompare(b.nome||'')};
-    const ok0=esp.filter(a=>c.bipados[a.imei]);
+    const ok0=esp.filter(a=>_confOk(c,a));
     // bipados que no sistema estavam em outro lugar e foram corrigidos para cá: entram no total do estoque
     const trazidos=fora.filter(([i])=>c.resp['s:'+i]?.acao==='aqui');
     const todosAp=getAparelhos();
@@ -4151,7 +4161,7 @@
     if(trazidos.length){l.push('',`📍 *Estavam em outro lugar no sistema e foram corrigidos (${trazidos.length})*`);trazidos.forEach(([i,f])=>l.push(`• ${f.modelo} — IMEI ${i} — era ${f.onde}`))}
     l.push('',`📋 *Estoque ${curto} agora (${ok.length})*`);
     ok.forEach(a=>{
-      l.push(`• ${corTxt(a)}${[a.nome||'Sem nome',a.gb].filter(Boolean).join(' ')} — IMEI ${a.imei||'—'}${a.tipo==='cliente'?' (CLIENTE)':''}${a._corrigido?' 📍 (corrigido para cá)':''}`);
+      l.push(`• ${corTxt(a)}${[a.nome||'Sem nome',a.gb].filter(Boolean).join(' ')} — IMEI ${a.imei||'—'}${a.tipo==='cliente'?' (CLIENTE)':''}${a._corrigido?' 📍 (corrigido para cá)':''}${(c.manuais||{})[a.id]&&!c.bipados[a.imei]?' ✋ (conferido sem bipe)':''}`);
       if(a.bateria)l.push(`*🔋 Bateria: ${a.bateria}%*`);
       if(a.avisoPeca)l.push(`*ℹ️ Peça: ${a.avisoPeca}*`);
       if(a.garantiaApple)l.push(`*🍎 Garantia Apple*`);
@@ -4206,7 +4216,7 @@
       for(const [imei,f] of fora){const r=c.resp['s:'+imei];if(r&&r.acao==='aqui'){const it=getAparelhos().find(a=>a.id===f.id);if(it&&(it.destino||'')!==r.destino)await _confMover(it,r.destino,r.nome,c.usuario)}}
     }catch(e){console.error(e);fb.textContent='Erro ao atualizar ('+(e.message||e)+'). Verifique a internet e toque em Finalizar de novo.';btnF.disabled=false;return}
     const texto=_confTexto(c,esp,falta,fora);
-    const reg={local:c.local+(c.assist?':'+c.assist:''),usuario:(c.participantes&&c.participantes.length>1)?c.participantes.join(' e '):c.usuario,iniciada_em:c.iniciadaEm,finalizada_em:new Date().toISOString(),esperados:esp.length,bipados:esp.filter(a=>c.bipados[a.imei]).length+fora.filter(([i])=>c.resp['s:'+i]?.acao==='aqui'&&!esp.some(a=>a.imei===i)).length,
+    const reg={local:c.local+(c.assist?':'+c.assist:''),usuario:(c.participantes&&c.participantes.length>1)?c.participantes.join(' e '):c.usuario,iniciada_em:c.iniciadaEm,finalizada_em:new Date().toISOString(),esperados:esp.length,bipados:esp.filter(a=>_confOk(c,a)).length+fora.filter(([i])=>c.resp['s:'+i]?.acao==='aqui'&&!esp.some(a=>a.imei===i)).length,
       faltando:falta.map(a=>({imei:a.imei,nome:a.nome,gb:a.gb,cor:a.cor,resposta:c.resp['f:'+a.imei]})),
       sobrando:fora.map(([imei,f])=>({imei,...f,resposta:c.resp['s:'+imei]||null})),explicacao:texto};
     const{data,error}=await sbClient.from('contagens').insert(reg).select('id').maybeSingle();
@@ -5485,14 +5495,14 @@
     let tFech=null;
     const fechAberto=()=>document.getElementById('tab-fechamento').classList.contains('active');
     const refazerFechamento=()=>{clearTimeout(tFech);tFech=setTimeout(()=>{if(fechAberto()&&_fechamentoTexto)gerarFechamentoDia();else carregarConferenciasHoje()},1500)};
-    sbClient.channel('aparelhos-fechamento').on('postgres_changes',{event:'*',schema:'public',table:'aparelhos'},refazerFechamento).subscribe();
+    window._refazerFechamento=refazerFechamento; // a lista de aparelhos mudou (tempo real ou verificação): o fechamento se atualiza
     sbClient.channel('contagens-changes').on('postgres_changes',{event:'*',schema:'public',table:'contagens'},refazerFechamento).subscribe();
     sbClient.channel('conf-andamento-changes').on('postgres_changes',{event:'*',schema:'public',table:'conf_andamento'},()=>{
       if(_conf)_confReceber();
       const ini=document.getElementById('conf-inicio');if(ini&&ini.style.display!=='none'&&document.getElementById('conf-modal').classList.contains('open'))_confListarAndamento();
     }).subscribe();
     // segurança extra: se o tempo real cair (celular em segundo plano, internet oscilando), confere a cada 30 s
-    setInterval(async()=>{if(document.visibilityState!=='visible')return;if(await aparelhosMudaram())carregarAparelhos(false);if(fechAberto())carregarConferenciasHoje()},30000);
+    setInterval(async()=>{if(document.visibilityState!=='visible')return;if(await aparelhosMudaram())carregarAparelhos(false);if(fechAberto())carregarConferenciasHoje()},10000);
   });
 })();
 </script>
