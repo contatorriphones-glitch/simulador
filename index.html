@@ -1718,9 +1718,26 @@
   const BUCKET_LABEL={loja:'📦 Estoque Loja',estoque_r1:'🏬 Estoque R1',estoque_r2:'🏬 Estoque R2',assistencia_estoque:'🔧 Assistência Estoque',assistencia_clientes:'🧑‍🔧 Assistência B.O Clientes'};
   function getAparelhos(){return _apCache}
 
+  // O banco devolve no máximo 1000 linhas por consulta: busca em páginas até trazer todos
+  async function _buscarTodosAparelhos(){
+    const todos=[];
+    for(let de=0;de<100000;de+=1000){
+      const{data,error}=await sbClient.from('aparelhos').select('*').order('criado_em',{ascending:false}).order('id',{ascending:true}).range(de,de+999);
+      if(error)return{data:null,error};
+      todos.push(...(data||[]));
+      if(!data||data.length<1000)break;
+    }
+    return{data:todos,error:null};
+  }
+  // consulta leve: só recarrega tudo se algo mudou (quantidade ou última alteração)
+  let _apAssinatura='';
+  async function aparelhosMudaram(){
+    try{const{data,count,error}=await sbClient.from('aparelhos').select('atualizado_em',{count:'exact'}).order('atualizado_em',{ascending:false,nullsFirst:false}).limit(1);
+      if(error)return true;const a=(count||0)+'|'+((data&&data[0]&&data[0].atualizado_em)||'');if(a===_apAssinatura)return false;_apAssinatura=a;return true}catch(e){return true}
+  }
   async function carregarAparelhos(mostrarErro){
     _apCarregando=true;
-    const{data,error}=await sbClient.from('aparelhos').select('*').order('criado_em',{ascending:false});
+    const{data,error}=await _buscarTodosAparelhos();
     _apCarregando=false;
     if(error){console.error(error);if(mostrarErro!==false)mostrarApFeedback('error','Não foi possível carregar os aparelhos. Verifique sua internet.');return}
     _apCache=(data||[]).map(fromRow);
@@ -3126,6 +3143,7 @@
 
   async function abrirScanner(modo){
     _scanModo=modo||'cadastro';
+    if(_scanModo==='guiado'&&typeof _cgDaConferencia!=='undefined')_cgDaConferencia=false; // cadastro comum: não volta para a conferência
     const st=document.getElementById('scan-status'),video=document.getElementById('scan-video');
     document.getElementById('scan-titulo').textContent=_scanModo==='conferencia'?'Bipar aparelhos':'Bipar IMEI';
     document.getElementById('scan-dica').textContent=_scanModo==='conferencia'
@@ -3177,7 +3195,7 @@
   }
   document.addEventListener('visibilitychange',()=>{
     if(document.visibilityState!=='visible')return;
-    carregarAparelhos(false);
+    aparelhosMudaram().then(m=>{if(m)carregarAparelhos(false)});
     const aberto=document.getElementById('scan-modal').classList.contains('open');
     const morta=!_scanStream||_scanStream.getVideoTracks().every(t=>t.readyState==='ended');
     if(aberto&&morta){const modo=_scanModo;fecharScanner();abrirScanner(modo)}
@@ -3272,6 +3290,7 @@
   function abrirEtiquetaPorId(id){const it=getAparelhos().find(a=>a.id===id);if(it)abrirEtiqueta(it)}
   let _cgProximo=false; // depois de salvar um cadastro, ao fechar a etiqueta a câmera abre de novo para o próximo
   function fecharEtiqueta(){const m=document.getElementById('etq-modal');m.classList.remove('open');m.setAttribute('aria-hidden','true');
+    if(_cgDaConferencia&&_conf){_cgDaConferencia=false;_cgProximo=false;setTimeout(()=>{abrirConferencia();abrirScanner('conferencia')},250);return}
     if(_cgProximo){_cgProximo=false;setTimeout(()=>abrirScanner('guiado'),250)}}
   function desenharEtiqueta(item){
     const c=document.getElementById('etq-canvas'),x=c.getContext('2d'),W=400,H=240;
@@ -4015,15 +4034,22 @@
     if(a&&_confEsperados().some(x=>x.imei===imei)){delete _conf.foraDoLocal[imei];if(st)st.textContent='✅ '+_confLinha(a)+' (…'+imei.slice(-6)+')',st.style.color='#15803d'}
     else if(a){_conf.foraDoLocal[imei]={id:a.id,onde:localEtiqueta(a),modelo:_confLinha(a),cliente:a.tipo==='cliente'};if(st){st.textContent=`⚠️ No sistema este é de "${localEtiqueta(a)}". Responda na lista se ele está aqui.`;st.style.color='#b45309'}}
     else if(falhou){_conf.foraDoLocal[imei]={id:null,onde:'VERIFICANDO',modelo:''};if(st){st.textContent='⚠️ Sem internet para conferir este aparelho; vou tentar de novo.';st.style.color='#b45309'}setTimeout(()=>_confVerificarNoBanco(imei),4000)}
-    else{_conf.foraDoLocal[imei]={id:null,onde:'SEM CADASTRO',modelo:''};if(st){st.textContent='➕ Este IMEI não está cadastrado. Cadastre na lista (obrigatório) ou tire se foi engano.';st.style.color='#b45309'}if(navigator.vibrate)navigator.vibrate([80,60,80])}
+    else{_conf.foraDoLocal[imei]={id:null,onde:'SEM CADASTRO',modelo:''};if(st){st.textContent='➕ Este IMEI não está cadastrado. Cadastre na lista (obrigatório) ou tire se foi engano.';st.style.color='#b45309'}if(navigator.vibrate)navigator.vibrate([80,60,80])
+      _confSalvarLocal();renderConferencia();
+      if(!_confPerguntou[imei]){_confPerguntou[imei]=1;
+        const nomeLocal=CONF_LOCAIS[_conf.local].replace(/^\S+\s/,'');
+        if(confirm(`📱 O aparelho com IMEI final ${imei.slice(-6)} NÃO está cadastrado.\n\nCadastrar agora? Ele já entra no ${nomeLocal} e a conferência continua de onde parou.\n\n(Cancelar = continuar bipando; ele fica na lista para cadastrar antes de finalizar.)`)){fecharScanner();cadastrarDaConferencia(imei)}}
+      return}
     _confSalvarLocal();renderConferencia();
   }
   function _confRegistrarCadastro(reg){
     if(!_conf||!reg||!_conf.foraDoLocal[reg.imei])return;
     delete _conf.foraDoLocal[reg.imei];_confSalvarLocal();
   }
+  let _cgDaConferencia=false;
   function cadastrarDaConferencia(imei){
-    fecharConferencia();
+    fecharConferencia();_cgDaConferencia=true;
+    trocarTab('aparelhos',[...document.querySelectorAll('.tab-btn')].find(b=>(b.getAttribute('onclick')||'').includes("'aparelhos'")));
     cgImeiLido(imei);
     if(_conf){cg.destino=_confDestinoDoLocal(_conf.local);cg.destinoEscolhido=true;cg.cadastrador=_conf.usuario;if(_conf.local==='assistencia')cg.localNome=_conf.assist||''}
   }
@@ -4052,7 +4078,7 @@
     _confSalvarLocal();renderConferencia();
   }
   function confRemoverBipado(imei){if(!_conf)return;const t=_agoraISO();delete _conf.bipados[imei];delete _conf.foraDoLocal[imei];delete _conf.resp['s:'+imei];(_conf.removidos=_conf.removidos||{})[imei]=t;(_conf.respEm=_conf.respEm||{})['s:'+imei]=t;_confSalvarLocal();renderConferencia()}
-  const _confVerificando={};
+  const _confVerificando={},_confPerguntou={};
   function _confPendencias(){
     if(_conf.final)return{..._conf.final,semResp:0};
     const esp=_confEsperados(),b=_conf.bipados;
@@ -5466,7 +5492,7 @@
       const ini=document.getElementById('conf-inicio');if(ini&&ini.style.display!=='none'&&document.getElementById('conf-modal').classList.contains('open'))_confListarAndamento();
     }).subscribe();
     // segurança extra: se o tempo real cair (celular em segundo plano, internet oscilando), confere a cada 30 s
-    setInterval(()=>{if(document.visibilityState!=='visible')return;carregarAparelhos(false);if(fechAberto())carregarConferenciasHoje()},30000);
+    setInterval(async()=>{if(document.visibilityState!=='visible')return;if(await aparelhosMudaram())carregarAparelhos(false);if(fechAberto())carregarConferenciasHoje()},30000);
   });
 })();
 </script>
