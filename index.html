@@ -957,7 +957,7 @@
           </div>
           <div style="display:flex;gap:6px;background:#f0f4ff;border-radius:14px;padding:5px;margin-bottom:16px">
             <button type="button" id="comissao-subtab-comissoes" onclick="comissaoTrocarSub('comissoes')" style="flex:1;border:none;cursor:pointer;border-radius:10px;padding:9px 4px;font-size:12px;font-weight:700;font-family:inherit"></button>
-            <button type="button" id="comissao-subtab-metas" onclick="comissaoTrocarSub('metas')" style="flex:1;border:none;cursor:pointer;border-radius:10px;padding:9px 4px;font-size:12px;font-weight:700;font-family:inherit"></button>
+            <button type="button" id="comissao-subtab-metas" onclick="comissaoTrocarSub('metas')" style="display:none;flex:1;border:none;cursor:pointer;border-radius:10px;padding:9px 4px;font-size:12px;font-weight:700;font-family:inherit"></button>
             <button type="button" id="comissao-subtab-config" onclick="comissaoTrocarSub('config')" style="flex:1;border:none;cursor:pointer;border-radius:10px;padding:9px 4px;font-size:12px;font-weight:700;font-family:inherit"></button>
           </div>
         </div>
@@ -2523,7 +2523,8 @@
   // =====================================================================
   // COMISSÃO — lógica da aba (replica o visual do app do dono — ComissaoFechamento.tsx)
   // =====================================================================
-  const COMISSAO_API = 'https://fechamento-rr-prime-cell--robertmoraiss10.replit.app/api/config';
+  // Cálculo no Supabase (função 'comissao'), a partir dos pedidos do Mercado Phone. Antes ficava no Replit/GestãoClick.
+  const COMISSAO_API = SUPABASE_URL + '/functions/v1/comissao/api/config';
   // [seguranca] Token que o servidor devolve quando a senha da comissão está certa.
   // Vai em todas as chamadas da Comissão; expira em 12h e aí pede a senha de novo.
   const LS_COMISSAO_TOKEN='comissao_token';
@@ -2697,6 +2698,12 @@
     comissaoCarregarHistorico();
     comissaoCarregarMetas();
     comissaoCarregarConfig();
+    clearInterval(window._comissaoAuto);
+    window._comissaoAuto = setInterval(()=>{
+      const aberta = document.getElementById('tab-comissao').classList.contains('active') && document.getElementById('comissao-conteudo').style.display!=='none';
+      if(!aberta || document.visibilityState!=='visible' || document.activeElement===document.getElementById('comissao-avaliacoes')) return;
+      comissaoCarregarLive(); if(_comissaoPrevia && !_comissaoExpandido) comissaoCarregarSemana();
+    }, 60000);
   }
   const COMISSAO_SUBTABS = ['comissoes','metas','config'];
   const COMISSAO_SUBTAB_LABEL = { comissoes:'💰 Comissões', metas:'🏆 Metas', config:'⚙️ Config' };
@@ -2719,6 +2726,7 @@
     document.getElementById('comissao-semana-fim').value = comissaoAddDaysISO(inicio,5);
   }
   let _comissaoLinhas = [];
+  let _comissaoPrevia = false;
   let _comissaoExpandido = null;
   let _comissaoCarregandoLista = false;
   function comissaoRenderListaColabs(){
@@ -2731,14 +2739,15 @@
       return;
     }
     if(_comissaoLinhas.length===0){
-      cont.innerHTML = `<div style="text-align:center;padding:30px;color:#6b7fa8">Nenhum fechamento gerado pra esse período ainda.</div>`;
+      cont.innerHTML = `<div style="text-align:center;padding:30px;color:#6b7fa8">Nenhuma venda com comissão nesse período.</div>`;
       bannerEl.style.display = 'none';
       return;
     }
     let totalGeral = 0;
-    cont.innerHTML = _comissaoLinhas.map(l=>{
+    const aviso = _comissaoPrevia ? `<div style="background:#fff7e6;border:1px solid #f5c26b;border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#7a4b00"><b>Prévia automática</b>, atualizada com as vendas do Mercado Phone. A semana ainda não foi fechada: o fechamento é salvo sozinho no domingo (ou toque em “Gerar fechamento”). Depois de fechada, dá para marcar o pagamento.</div>` : '';
+    cont.innerHTML = aviso + _comissaoLinhas.map(l=>{
       totalGeral += Number(l.valor_total)||0;
-      const st = COMISSAO_STATUS_CFG[l.status_pagamento] || COMISSAO_STATUS_CFG.pendente;
+      const st = l.previa ? { label: 'Prévia', color: '#7a4b00', bg: '#fff7e6' } : (COMISSAO_STATUS_CFG[l.status_pagamento] || COMISSAO_STATUS_CFG.pendente);
       const aberto = _comissaoExpandido === l.id;
       const nome = l.colaboradoras ? l.colaboradoras.nome : '—';
       const classificacao = l.colaboradoras ? l.colaboradoras.classificacao : '';
@@ -2762,7 +2771,10 @@
                   <span>${esc(g.label)} (${g.qtd})</span>
                   <span style="font-weight:700">${comissaoFormatBRL(g.total)}</span>
                 </div>`).join('')}
-              ${comissaoHtmlPagamento('semanal', l)}
+              <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:#1a3fa8">Ver venda por venda</summary>
+                ${(l.detalhamento||[]).map(ev=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f0f4ff;font-size:11.5px;color:#0d1b3e"><span>${esc(ev.descricao||COMISSAO_TIPO_LABEL[ev.tipo]||ev.tipo)}</span><b style="white-space:nowrap">${comissaoFormatBRL(ev.valor)}</b></div>`).join('')}
+              </details>
+              ${l.previa ? '' : comissaoHtmlPagamento('semanal', l)}
             </div>` : ''}
         </div>`;
     }).join('');
@@ -2779,9 +2791,11 @@
     _comissaoCarregandoLista = true;
     comissaoRenderListaColabs();
     try{
-      const r = await comissaoFetch(`${COMISSAO_API}/comissao-semanal?semanaInicio=${semanaInicio}`);
+      const semanaFim = document.getElementById('comissao-semana-fim').value;
+      const r = await comissaoFetch(`${COMISSAO_API}/comissao-semanal?semanaInicio=${semanaInicio}&semanaFim=${semanaFim}`);
       const j = await r.json();
       _comissaoLinhas = j.data || [];
+      _comissaoPrevia = !!j.previa;
     }catch(e){
       _comissaoLinhas = [];
     }finally{
@@ -2803,16 +2817,33 @@
       const j = await r.json();
       if(!r.ok || j.error) throw new Error(j.error||'Erro');
       const batida = !!j.batida;
+      const aval = j.avaliacoes, metaAval = j.metaAvaliacoes||40;
+      const okAp = j.total>=j.metaQtd, okAv = aval!=null && aval>=metaAval;
       card.style.background = batida ? '#d1fae5' : '#fef2f2';
       card.style.border = `2px solid ${batida?'#059669':'#dc2626'}`;
       corpo.innerHTML = `
         <div style="font-size:13px;font-weight:800;color:${batida?'#059669':'#dc2626'}">${batida?'🟢 META DE EQUIPE BATIDA':'🔴 META DE EQUIPE NÃO BATIDA'}</div>
-        <div style="font-size:12px;color:#0d1b3e;margin-top:4px">${batida?`${j.total}/${j.metaQtd} aparelhos vendidos no período`:`${j.total}/${j.metaQtd} aparelhos — faltam ${j.faltam} pra bater a meta`}</div>`;
+        <div style="font-size:12px;color:#0d1b3e;margin-top:6px">${okAp?'✅':'⏳'} Aparelhos vendidos: <b>${j.total}/${j.metaQtd}</b>${okAp?'':` — faltam ${j.faltam}`}</div>
+        <div style="font-size:12px;color:#0d1b3e;margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">${okAv?'✅':'⏳'} Avaliações no Google na semana:
+          <input id="comissao-avaliacoes" type="number" min="0" inputmode="numeric" value="${aval??''}" placeholder="0" style="width:70px;border:1px solid #d0daf5;border-radius:8px;padding:4px 6px;font-size:13px;font-weight:700">
+          <b>/ ${metaAval}</b>
+          <button type="button" onclick="comissaoSalvarAvaliacoes()" style="border:none;background:#1a3fa8;color:#fff;border-radius:8px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer">Salvar</button></div>
+        ${(j.semDona||[]).length?`<div style="font-size:11px;color:#b45309;margin-top:6px">⚠️ Vendas de quem não está na comissão: ${esc(j.semDona.join(', '))}</div>`:''}`;
     }catch(e){
       card.style.background = '#fef2f2';
       card.style.border = '2px solid #dc2626';
       corpo.innerHTML = `<div style="font-size:12px;color:#6b7fa8">Não foi possível carregar. Verifique sua internet.</div>`;
     }
+  }
+  async function comissaoSalvarAvaliacoes(){
+    const semanaInicio = document.getElementById('comissao-semana-inicio').value;
+    const qtd = Number(document.getElementById('comissao-avaliacoes').value);
+    if(!semanaInicio || !Number.isFinite(qtd) || qtd<0){ alert('Informe quantas avaliações a loja recebeu no Google nesta semana.'); return; }
+    try{
+      const r = await comissaoFetch(`${COMISSAO_API}/comissao-semanal/avaliacoes`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({semanaInicio,qtd})});
+      const j = await r.json(); if(!r.ok || j.error) throw new Error(j.error||'Erro');
+      await comissaoCarregarLive(); await comissaoCarregarSemana();
+    }catch(e){ alert('Erro ao salvar avaliações: '+e.message); }
   }
   function comissaoPeriodoMudou(){
     comissaoCarregarSemana();
@@ -2998,8 +3029,11 @@
     }
   }
   const COMISSAO_METAS_CAMPOS = [
-    ['meta_equipe_semanal_qtd','Meta equipe — quantidade/semana'],
+    ['meta_equipe_semanal_qtd','Meta equipe — aparelhos vendidos/semana'],
+    ['meta_equipe_semanal_avaliacoes','Meta equipe — avaliações no Google/semana'],
     ['meta_equipe_semanal_valor','Meta equipe — valor por pessoa (R$)'],
+  ];
+  const _COMISSAO_METAS_ANTIGAS = [
     ['meta_presencial_baixa_qtd','Presencial baixa — quantidade/mês'],
     ['meta_presencial_baixa_valor','Presencial baixa — valor (R$, classificação A)'],
     ['meta_presencial_alta_qtd','Presencial alta — quantidade/mês'],
