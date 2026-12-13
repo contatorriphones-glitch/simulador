@@ -1738,7 +1738,7 @@
   async function carregarAparelhos(mostrarErro){
     _apCarregando=true;
     await aparelhosMudaram(); // guarda a "assinatura" antes de carregar: a próxima verificação só recarrega se mudar de novo
-    const{data,error}=await _buscarTodosAparelhos();
+    const[{data,error}]=await Promise.all([_buscarTodosAparelhos(),carregarEstados()]);
     _apCarregando=false;
     if(error){console.error(error);if(mostrarErro!==false)mostrarApFeedback('error','Não foi possível carregar os aparelhos. Verifique sua internet.');return}
     _apCache=(data||[]).map(fromRow);
@@ -1757,26 +1757,50 @@
   // =====================================================================
   // COR — mapeia o texto digitado para uma cor visual (bolinha) e um emoji
   // =====================================================================
+  // ordem importa: as cores compostas ("verde meia-noite", "azul titânio") são testadas antes do preto/branco
   const CORES_MAP=[
-    {termos:['preto','black','grafite','graphite','space black','space gray','cinza espacial','meia noite','meia-noite','midnight','titanio preto','titânio preto'],hex:'#1c1c1e',emoji:'⚫'},
-    {termos:['natural','titanio natural','titânio natural'],hex:'#a3a29c',emoji:'🩶'},
-    {termos:['branco','white','estelar','starlight','prata','silver','titanio branco','titânio branco'],hex:'#f2f2f0',emoji:'⚪'},
-    {termos:['azul','blue','sierra','pacific blue','azul titanio','azul titânio','azul profundo'],hex:'#3f5c8a',emoji:'🔵'},
-    {termos:['verde','green','alpine'],hex:'#4d5d43',emoji:'🟢'},
-    {termos:['roxo','purple','lilas','lilás','deep purple'],hex:'#7c6f8f',emoji:'🟣'},
-    {termos:['vermelho','red','product red'],hex:'#b8272c',emoji:'🔴'},
-    {termos:['amarelo','yellow','dourado','gold','champagne','ouro'],hex:'#e8d44d',emoji:'🟡'},
-    {termos:['rosa','pink'],hex:'#e7b7c3',emoji:'🌸'},
+    {termos:['verde','green','alpine','alpino','sage','menta','mint','teal'],hex:'#4d5d43',emoji:'🟢'},
+    {termos:['azul','blue','sierra','pacifico','glacial','glacier','nevoa','mist','sky','ceu','ultramarino','ultramarine','turquesa'],hex:'#3f5c8a',emoji:'🔵'},
+    {termos:['roxo','purple','lilas','lavanda','lavender','violeta'],hex:'#7c6f8f',emoji:'🟣'},
+    {termos:['vermelho','red','product red','bordo','burgundy','vinho'],hex:'#b8272c',emoji:'🔴'},
+    {termos:['rosa','pink','rose'],hex:'#e7b7c3',emoji:'🌸'},
     {termos:['coral'],hex:'#ff8b6b',emoji:'🟠'},
-    {termos:['laranja','orange'],hex:'#e07a2f',emoji:'🟠'},
-    {termos:['marrom','brown','desert'],hex:'#6b4a34',emoji:'🟤'}
+    {termos:['laranja','orange','cosmico'],hex:'#e07a2f',emoji:'🟠'},
+    {termos:['marrom','brown','desert','deserto'],hex:'#6b4a34',emoji:'🟤'},
+    {termos:['amarelo','yellow','dourado','gold','godl','champagne','ouro'],hex:'#e8d44d',emoji:'🟡'},
+    {termos:['natural'],hex:'#a3a29c',emoji:'🩶'},
+    {termos:['cinza','gray','grey','prateado escuro'],hex:'#8e8e93',emoji:'🩶'},
+    {termos:['preto','black','grafite','graphite','space black','espacial','meia noite','meia-noite','midnight','matte'],hex:'#1c1c1e',emoji:'⚫'},
+    {termos:['branco','white','estelar','starlight','prata','prateado','silver','nuvem','cloud'],hex:'#f2f2f0',emoji:'⚪'}
   ];
+  const _semAcento=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   function detectarCor(texto){
     if(!texto)return null;
-    const t=texto.toLowerCase();
+    const t=_semAcento(texto).replace(/bateria.*$/,'');
     for(const c of CORES_MAP){ if(c.termos.some(termo=>t.includes(termo)))return c; }
     return null;
   }
+  // LACRADO / SEMINOVO: vem do cadastro (tabela aparelhos_mp). Aparelho da loja sem essa informação conta como seminovo.
+  let _apEstado={};
+  async function carregarEstados(){
+    const m={};
+    for(let de=0;de<100000;de+=1000){
+      const{data,error}=await sbClient.from('aparelhos_mp').select('aparelho_id,estado').range(de,de+999);
+      if(error)return;
+      (data||[]).forEach(r=>{if(r.estado)m[r.aparelho_id]=r.estado});
+      if(!data||data.length<1000)break;
+    }
+    _apEstado=m;
+  }
+  function estadoAp(a){
+    if(!a||!a.id)return'';
+    const ap=a.tipo?a:(getAparelhos().find(x=>x.id===a.id)||a);
+    if(ap.tipo==='cliente')return'';
+    const e=_apEstado[ap.id]||(/iphone/i.test(ap.nome||'')?'seminovo':'');
+    return e==='lacrado'?'📦 Lacrado':e==='seminovo'?'📱 Seminovo':'';
+  }
+  const estadoTxt=a=>{const e=estadoAp(a);return e?' · '+e.replace(/^\S+ /,''):''};
+  const estadoBadge=a=>{const e=estadoAp(a);return e?` <span style="display:inline-block;font-size:11px;font-weight:800;border-radius:6px;padding:1px 6px;vertical-align:middle;${e.includes('Lacrado')?'background:#dcfce7;color:#166534':'background:#e0f2fe;color:#075985'}">${e}</span>`:''};
 
   function statusInfo(item){
     if(item.destino==='assistencia')return{cls:'st-assistencia',label:'🔴 Na assistência',cat:'assistencia'};
@@ -2069,7 +2093,7 @@
       const linhaModelo=[item.nome||'Sem nome',item.gb].filter(Boolean).join(' · ');
       const corInfo=detectarCor(item.cor);
       const corHtml=item.cor?(corInfo?`<span title="${esc(item.cor)}" style="margin-left:4px">${corInfo.emoji}</span>`:`<span style="font-size:12px;color:var(--muted);margin-left:4px">${esc(item.cor)}</span>`):'';
-      return`<div class="ap-card ${info.cls}"><div class="ap-card-top"><div><div class="ap-card-nome">${esc(linhaModelo)}${corHtml}</div><div class="ap-card-imei">IMEI: ${esc(item.imei||'—')}</div></div><span class="ap-badge">${info.label}${diasTxt}</span></div><div class="ap-card-meta">${montarMetaHtml(item)}</div><div class="ap-card-actions"><button type="button" onclick="editarAparelho('${item.id}')">✏️ Editar</button><button type="button" onclick="abrirEtiquetaPorId('${item.id}')">🏷️ Etiqueta</button>${histBtn}<button type="button" onclick="deletarAparelho('${item.id}')" style="color:var(--danger);border-color:#fca5a5">🗑️ Excluir</button></div></div>`;
+      return`<div class="ap-card ${info.cls}"><div class="ap-card-top"><div><div class="ap-card-nome">${esc(linhaModelo)}${corHtml}${estadoBadge(item)}</div><div class="ap-card-imei">IMEI: ${esc(item.imei||'—')}</div></div><span class="ap-badge">${info.label}${diasTxt}</span></div><div class="ap-card-meta">${montarMetaHtml(item)}</div><div class="ap-card-actions"><button type="button" onclick="editarAparelho('${item.id}')">✏️ Editar</button><button type="button" onclick="abrirEtiquetaPorId('${item.id}')">🏷️ Etiqueta</button>${histBtn}<button type="button" onclick="deletarAparelho('${item.id}')" style="color:var(--danger);border-color:#fca5a5">🗑️ Excluir</button></div></div>`;
     }).join('');
   }
 
@@ -2126,7 +2150,7 @@
           const linhaModelo=[it.nome||'Sem nome',it.gb].filter(Boolean).join(' ');
           const hora=new Date(it.criado_em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
           const extra=(ev==='assistencia'&&it.assistencia_nome)?` → ${it.assistencia_nome}`:'';
-          linhas.push(`• ${corTxtIt}${linhaModelo} — IMEI ${it.imei||'—'} — ${it.usuario||'—'} às ${hora}${extra}`);
+          linhas.push(`• ${corTxtIt}${linhaModelo}${estadoTxt({id:it.aparelho_id})} — IMEI ${it.imei||'—'} — ${it.usuario||'—'} às ${hora}${extra}`);
         });
         linhas.push('');
       });
@@ -2146,7 +2170,7 @@
       const corInfo=detectarCor(a.cor);
       const corTxt=corInfo?corInfo.emoji+' ':(a.cor?`${a.cor} `:'');
       const linhaModelo=[a.nome||'Sem nome',a.gb].filter(Boolean).join(' ');
-      linhas.push(`• ${corTxt}${linhaModelo} — IMEI ${a.imei||'—'}`);
+      linhas.push(`• ${corTxt}${linhaModelo}${estadoTxt(a)} — IMEI ${a.imei||'—'}`);
       if(a.bateria)linhas.push(`*🔋 Bateria: ${a.bateria}%*`);
       if(a.avisoPeca)linhas.push(`*ℹ️ Peça: ${a.avisoPeca}*`);
       if(a.garantiaApple)linhas.push(`*🍎 Garantia Apple*`);
@@ -3846,6 +3870,7 @@
     cgIniciar();
     const msg=`✓ ${registro.nome} ${registro.gb} ${ant?'atualizado':'cadastrado'} (${localEtiqueta(registro)}).`;
     cgFeedback('success',msg+' Enviando ao Mercado Phone…');
+    if(registro.tipo!=='cliente'&&c.estado)_apEstado[registro.id]=c.estado;
     if(registro.tipo!=='cliente')enviarMP(registro.id,c.estado).then(r=>cgFeedback(r.status==='erro'?'error':'success',msg+' '+textoMP(r)));
     else cgFeedback('success',msg);
   }
@@ -3871,7 +3896,7 @@
   const CONF_LOCAIS={loja:'📦 Loja',estoque_r1:'🏬 Estoque R1',estoque_r2:'🏬 Estoque R2',assistencia:'🔧 Assistência'};
   const CONF_RESP={'':'📦 Está na loja',estoque_r1:'🏬 Está no R1',estoque_r2:'🏬 Está no R2',assistencia:'🔧 Está na assistência',vendido:'✅ Foi vendido',garantia:'🛡️ Garantia / devolvido ao cliente',outro_lojista:'🤝 Com outro lojista',transferencia_cliente:'📲 Cliente levou para transferir em casa',troca:'🔄 Troca para cliente',nao_encontrado:'🚨 Não encontrei'};
   let _conf=null,_confHoje=[];
-  const _confLinha=a=>[a.nome,a.gb,a.cor].filter(Boolean).join(' · ');
+  const _confLinha=a=>[a.nome,a.gb,a.cor].filter(Boolean).join(' · ')+estadoTxt(a);
   const _confDestinoDoLocal=l=>l==='loja'?'':l;
   function _confSalvarLocal(){try{_conf?localStorage.setItem(LS_CONF,JSON.stringify(_conf)):localStorage.removeItem(LS_CONF)}catch(e){}_confAgendarEnvio()}
   // ---- Conferência compartilhada: o andamento fica no servidor (tabela conf_andamento, uma linha por local).
@@ -4147,7 +4172,7 @@
     const nomeLocal=CONF_LOCAIS[_conf.local]+(_conf.assist?' · '+_conf.assist:'');
     document.getElementById('conf-contador').textContent=`${ok.length} de ${esp.length}`;
     document.getElementById('conf-ultimo').innerHTML=`<b>${esc(nomeLocal)}</b> · ${esc(_conf.usuario)} · desde ${new Date(_conf.iniciadaEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`;
-    const item=(a,extra,cli)=>`<div style="padding:9px 0;border-top:1px solid var(--line);font-size:13px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><b>${esc([a.nome,a.gb].filter(Boolean).join(' '))}</b> ${esc(a.cor||'')}${cli?' <span style="background:#eef2ff;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800">CLIENTE</span>':''}<div style="color:var(--muted);font-family:ui-monospace,Menlo,monospace">${esc(a.imei||'')}</div></div></div>${extra||''}</div>`;
+    const item=(a,extra,cli)=>`<div style="padding:9px 0;border-top:1px solid var(--line);font-size:13px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><b>${esc([a.nome,a.gb].filter(Boolean).join(' '))}</b> ${a.cor?((detectarCor(a.cor)||{}).emoji||'')+' '+esc(a.cor):''}${estadoBadge(a)}${cli?' <span style="background:#eef2ff;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800">CLIENTE</span>':''}<div style="color:var(--muted);font-family:ui-monospace,Menlo,monospace">${esc(a.imei||'')}</div></div></div>${extra||''}</div>`;
     const btn=(txt,acao)=>`<button type="button" class="btn ghost" style="padding:6px 10px;font-size:12px;white-space:nowrap;width:auto;flex:0 0 auto;margin:0" onclick="${acao}">${txt}</button>`;
     const sel=(chave,ops,atual)=>`<select style="margin-top:6px;font-size:14px;padding:8px;border:2px solid ${atual?'#16a34a':'var(--danger)'};border-radius:10px" onchange="confResponder('${chave}',this.value)"><option value="">${atual?'':'⚠️ '}Onde está? (obrigatório)</option>${ops.map(([v,l])=>`<option value="${v}" ${atual&&(atual.acao||atual.destino)===v?'selected':''}>${l}${atual&&(atual.acao||atual.destino)===v&&atual.nome?' — '+esc(atual.nome):''}</option>`).join('')}</select>`;
     const opsFalta=Object.entries(CONF_RESP).filter(([v])=>v!==_confDestinoDoLocal(_conf.local)||_conf.local==='assistencia').map(([v,l])=>[v===''?'loja':v,l]);
@@ -4189,13 +4214,13 @@
     const l=[`${icone} *Fechamento do Estoque ${curto} — RR Prime Cell*`,`📅 ${agora.toLocaleDateString('pt-BR')}`,''];
     l.push(`✅ ${ok.length} aparelhos conferidos por bipe${trazidosItens.length?` (${trazidosItens.length} corrigido${trazidosItens.length>1?'s':''} para cá)`:''}`);
     const nao=falta.filter(a=>c.resp['f:'+a.imei]?.destino==='nao_encontrado');
-    if(nao.length){l.push('',`🚨 *NÃO ENCONTRADOS (${nao.length})*`);nao.forEach(a=>l.push(`• ${corTxt(a)}${[a.nome,a.gb].filter(Boolean).join(' ')} — IMEI ${a.imei}`))}
+    if(nao.length){l.push('',`🚨 *NÃO ENCONTRADOS (${nao.length})*`);nao.forEach(a=>l.push(`• ${corTxt(a)}${[a.nome,a.gb].filter(Boolean).join(' ')}${estadoTxt(a)} — IMEI ${a.imei}`))}
     const mov=falta.filter(a=>c.resp['f:'+a.imei]&&c.resp['f:'+a.imei].destino!=='nao_encontrado');
-    if(mov.length){l.push('',`🔁 *Saíram do ${curto} (${mov.length})*`);mov.forEach(a=>{const r=c.resp['f:'+a.imei];l.push(`• ${corTxt(a)}${[a.nome,a.gb].filter(Boolean).join(' ')} — IMEI ${a.imei} → ${localEtiqueta({tipo:a.tipo,destino:r.destino,assistenciaNome:r.nome})}`)})}
+    if(mov.length){l.push('',`🔁 *Saíram do ${curto} (${mov.length})*`);mov.forEach(a=>{const r=c.resp['f:'+a.imei];l.push(`• ${corTxt(a)}${[a.nome,a.gb].filter(Boolean).join(' ')}${estadoTxt(a)} — IMEI ${a.imei} → ${localEtiqueta({tipo:a.tipo,destino:r.destino,assistenciaNome:r.nome})}`)})}
     if(trazidos.length){l.push('',`📍 *Estavam em outro lugar no sistema e foram corrigidos (${trazidos.length})*`);trazidos.forEach(([i,f])=>l.push(`• ${f.modelo} — IMEI ${i} — era ${f.onde}`))}
     l.push('',`📋 *Estoque ${curto} agora (${ok.length})*`);
     ok.forEach(a=>{
-      l.push(`• ${corTxt(a)}${[a.nome||'Sem nome',a.gb].filter(Boolean).join(' ')} — IMEI ${a.imei||'—'}${a.tipo==='cliente'?' (CLIENTE)':''}${a._corrigido?' 📍 (corrigido para cá)':''}${(c.manuais||{})[a.id]&&!c.bipados[a.imei]?' ✋ (conferido sem bipe)':''}`);
+      l.push(`• ${corTxt(a)}${[a.nome||'Sem nome',a.gb].filter(Boolean).join(' ')}${estadoTxt(a)} — IMEI ${a.imei||'—'}${a.tipo==='cliente'?' (CLIENTE)':''}${a._corrigido?' 📍 (corrigido para cá)':''}${(c.manuais||{})[a.id]&&!c.bipados[a.imei]?' ✋ (conferido sem bipe)':''}`);
       if(a.bateria)l.push(`*🔋 Bateria: ${a.bateria}%*`);
       if(a.avisoPeca)l.push(`*ℹ️ Peça: ${a.avisoPeca}*`);
       if(a.garantiaApple)l.push(`*🍎 Garantia Apple*`);
