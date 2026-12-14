@@ -5564,6 +5564,30 @@
     setInterval(async()=>{if(document.visibilityState!=='visible')return;if(await aparelhosMudaram())carregarAparelhos(false);if(fechAberto())carregarConferenciasHoje()},10000);
   });
 })();
+// ATUALIZAÇÃO AUTOMÁTICA: quando uma versão nova do site é publicada, a página se atualiza sozinha
+// (sem perder nada: conferência e rascunhos ficam salvos). Só recarrega quando ninguém está mexendo nela.
+(function(){
+  if(!/^https?:/.test(location.protocol))return;
+  const url=()=>location.href.split('#')[0].split('?')[0]+'?v='+Date.now();
+  const assinatura=t=>{let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return t.length+':'+h};
+  let atual=null,nova=false,ultimoToque=Date.now();
+  ['pointerdown','keydown','input','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{ultimoToque=Date.now()},{passive:true,capture:true}));
+  const ocupado=()=>{const a=document.activeElement;return(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&String(a.value||'').trim()!=='')||Date.now()-ultimoToque<90000||(typeof _scanStream!=='undefined'&&!!_scanStream)};
+  function recarregar(){try{if(typeof _confSalvarLocal==='function'&&_conf)_confSalvarLocal()}catch(e){}location.reload()}
+  function tentar(){if(!nova)return;if(document.visibilityState==='hidden'||!ocupado())recarregar()}
+  async function verificar(){
+    try{const r=await fetch(url(),{cache:'no-store'});if(!r.ok)return;const a=assinatura(await r.text());
+      if(atual===null){atual=a;return}
+      if(a!==atual&&!nova){nova=true;
+        const b=document.createElement('div');b.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:99999;background:#111827;color:#fff;border-radius:12px;padding:12px 14px;font:600 14px system-ui;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 6px 20px rgba(0,0,0,.25)';
+        b.innerHTML='<span>🔄 Saiu uma versão nova do sistema. Vai atualizar sozinho assim que ninguém estiver mexendo.</span><button type="button" style="background:#2563eb;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-weight:800">Atualizar agora</button>';
+        b.querySelector('button').onclick=recarregar;document.body.appendChild(b)}
+      tentar();
+    }catch(e){}
+  }
+  verificar();setInterval(verificar,180000);setInterval(tentar,30000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')tentar();else verificar()});
+})();
 </script>
 </body>
 </html>
