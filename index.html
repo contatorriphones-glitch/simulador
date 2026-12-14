@@ -2182,7 +2182,7 @@
       if(!c){linhas.push(`⏳ ${nome}: NÃO CONFERIDO HOJE`);return}
       const nao=(c.faltando||[]).filter(f=>f.resposta&&f.resposta.destino==='nao_encontrado');
       linhas.push(`${nao.length?'🚨':'✅'} ${nome}: ${c.esperados-(c.faltando||[]).length} de ${c.esperados} bipados · ${c.usuario} às ${new Date(c.finalizada_em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`);
-      nao.forEach(f=>linhas.push(`   🚨 Não encontrado: ${[f.nome,f.gb,f.cor].filter(Boolean).join(' ')} — IMEI ${f.imei}`));
+      nao.forEach(f=>{const ap=getAparelhos().find(x=>x.imei===f.imei)||{};const ci=detectarCor(f.cor);linhas.push(`   🚨 Não encontrado: ${ci?ci.emoji+' ':''}${[f.nome,f.gb].filter(Boolean).join(' ')}${estadoTxt(ap)} — IMEI ${f.imei}`)});
     });
     linhas.push('');
     linhas.push(`🕐 Fechamento gerado às ${horaFmt} por ${usuario}`);
