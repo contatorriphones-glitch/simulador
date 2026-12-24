@@ -3937,7 +3937,7 @@
     });
     const man={};[b.manuais||{},a.manuais||{}].forEach(m=>Object.entries(m).forEach(([k,t])=>{if(!man[k]||t>man[k])man[k]=t}));
     Object.keys(man).forEach(k=>{if(rem['m:'+k]&&rem['m:'+k]>=man[k])delete man[k]});
-    Object.assign(r,{bipados:bip,manuais:man,removidos:rem,foraDoLocal:fora,resp,respEm});
+    Object.assign(r,{bipados:bip,manuais:man,removidos:rem,foraDoLocal:fora,resp,respEm,trazidos:{...(b.trazidos||{}),...(a.trazidos||{})}});
     return r;
   }
   const _confAssinatura=c=>c?JSON.stringify([c.iniciadaEm,Object.keys(c.bipados||{}).sort(),Object.keys(c.manuais||{}).sort(),Object.entries(c.resp||{}).sort(),Object.keys(c.removidos||{}).sort(),(c.participantes||[]).slice().sort()]):'';
@@ -4142,7 +4142,27 @@
     else _conf.resp[chave]={destino:valor==='aqui'?_confDestinoDoLocal(_conf.local):valor==='loja'?'':valor,nome:valor==='aqui'&&_conf.local==='assistencia'?(_conf.assist||''):'',acao:valor};
     (_conf.respEm=_conf.respEm||{})[chave]=_agoraISO();
     _confSalvarLocal();renderConferencia();
+    _confAplicarNaHora(chave);
   }
+  // A resposta já muda o aparelho de lugar no sistema NA HORA (para todas as colaboradoras e todos os estoques),
+  // em vez de esperar a conferência ser finalizada. Assim o R2 já não cobra o aparelho que a Loja disse estar no R2, etc.
+  async function _confAplicarNaHora(chave){
+    const c=_conf;if(!c||c.final)return;
+    const r=c.resp[chave];if(!r||r.destino==='nao_encontrado'||r.acao==='engano'||r.jaGravado)return;
+    const imei=String(chave).slice(2);
+    let item=null;
+    if(chave[0]==='f')item=_confEsperados().find(a=>a.imei===imei);
+    else if(chave[0]==='s'&&r.acao==='aqui'){const f=c.foraDoLocal[imei];item=(f&&f.id&&getAparelhos().find(a=>a.id===f.id))||null;if(item&&f)(c.trazidos=c.trazidos||{})[imei]={modelo:f.modelo,onde:f.onde}}
+    if(!item||((item.destino||'')===r.destino&&(item.assistenciaNome||'')===(r.nome||item.assistenciaNome||'')))return;
+    const st=document.getElementById('conf-feedback');
+    try{
+      await _confMover(item,r.destino,r.nome,_confQuem(c));
+      if(_conf===c){r.jaGravado=true;_confSalvarLocal();renderConferencia()}
+      if(st)st.textContent='✓ '+_confLinha(item)+' → '+localEtiqueta({tipo:item.tipo,destino:r.destino,assistenciaNome:r.nome})+' (já atualizado para todas)';
+      renderAparelhos();
+    }catch(e){console.error(e);if(st)st.textContent='⚠️ Sem internet para mover agora; será gravado ao finalizar.'}
+  }
+  const _confQuem=c=>obterUsuarioAtual()||c.usuario;
   function confRemoverBipado(imei){if(!_conf)return;const t=_agoraISO();delete _conf.bipados[imei];delete _conf.foraDoLocal[imei];delete _conf.resp['s:'+imei];(_conf.removidos=_conf.removidos||{})[imei]=t;(_conf.respEm=_conf.respEm||{})['s:'+imei]=t;_confSalvarLocal();renderConferencia()}
   const _confVerificando={},_confPerguntou={};
   const _confOk=(c,a)=>!!((c.bipados||{})[a.imei]||(c.manuais||{})[a.id]);
@@ -4155,8 +4175,8 @@
     const fora=Object.entries(_conf.foraDoLocal).filter(([i])=>!esp.some(a=>a.imei===i)).map(([i,f])=>{
       const a=getAparelhos().filter(x=>x.imei===i).sort((x,y)=>Number(y.criadoEm||0)-Number(x.criadoEm||0))[0];
       if(a){
-        const saiu=!['','estoque_r1','estoque_r2'].includes(a.destino||'')||a.tipo==='cliente';
-        if(saiu&&a.atualizadoEm&&a.atualizadoEm>(_conf.bipados[i]||''))return null; // movimentado depois do bipe: não faz parte desta contagem
+        // movimentado (para qualquer outro lugar) depois do bipe: não faz parte desta contagem e não trava o fechamento
+        if(a.atualizadoEm&&_conf.bipados[i]&&new Date(a.atualizadoEm)-new Date(_conf.bipados[i])>60000&&!_conf.resp['s:'+i])return null;
         return[i,{...f,id:a.id,onde:localEtiqueta(a),modelo:_confLinha(a),cliente:a.tipo==='cliente'}];
       }
       if(f.onde==='VERIFICANDO'&&!_confVerificando[i]){_confVerificando[i]=1;setTimeout(()=>{delete _confVerificando[i];_confVerificarNoBanco(i)},0)}
@@ -4208,11 +4228,12 @@
     const ok0=esp.filter(a=>_confOk(c,a));
     // bipados que no sistema estavam em outro lugar e foram corrigidos para cá: entram no total do estoque
     const trazidos=fora.filter(([i])=>c.resp['s:'+i]?.acao==='aqui');
+    Object.entries(c.trazidos||{}).forEach(([i,f])=>{if(!trazidos.some(([x])=>x===i)&&esp.some(a=>a.imei===i))trazidos.push([i,{...f,_jaAqui:true}])});
     const todosAp=getAparelhos();
     const trazidosItens=trazidos.map(([i,f])=>{const a=(f.id&&todosAp.find(x=>x.id===f.id))||todosAp.find(x=>x.imei===i);return a?{...a,_corrigido:true}:{nome:f.modelo,gb:'',imei:i,_corrigido:true}}).filter(a=>!ok0.some(o=>o.imei===a.imei));
-    const ok=[...ok0,...trazidosItens].sort(ordenar);
+    const ok=[...ok0.map(a=>(c.trazidos||{})[a.imei]?{...a,_corrigido:true}:a),...trazidosItens].sort(ordenar);
     const l=[`${icone} *Fechamento do Estoque ${curto} — RR Prime Cell*`,`📅 ${agora.toLocaleDateString('pt-BR')}`,''];
-    l.push(`✅ ${ok.length} aparelhos conferidos por bipe${trazidosItens.length?` (${trazidosItens.length} corrigido${trazidosItens.length>1?'s':''} para cá)`:''}`);
+    const nCorr=ok.filter(a=>a._corrigido).length;l.push(`✅ ${ok.length} aparelhos conferidos por bipe${nCorr?` (${nCorr} corrigido${nCorr>1?'s':''} para cá)`:''}`);
     const nao=falta.filter(a=>c.resp['f:'+a.imei]?.destino==='nao_encontrado');
     if(nao.length){l.push('',`🚨 *NÃO ENCONTRADOS (${nao.length})*`);nao.forEach(a=>l.push(`• ${corTxt(a)}${[a.nome,a.gb].filter(Boolean).join(' ')}${estadoTxt(a)} — IMEI ${a.imei}`))}
     const mov=falta.filter(a=>c.resp['f:'+a.imei]&&c.resp['f:'+a.imei].destino!=='nao_encontrado');
@@ -4256,11 +4277,14 @@
       if(semResp){alert(`Ainda faltam ${semResp} resposta(s). Toda diferença precisa de explicação.`);return}
       const falta0=f0.map(a=>({...a})),esp0=e0.map(a=>({...a}));
       // correções gravadas numa tentativa anterior (antes desta versão) que não estão mais na lista
-      const{data:hist}=await sbClient.from('aparelhos_historico').select('*').eq('usuario',c.usuario+' (conferência)').gte('criado_em',c.iniciadaEm);
+      const quemConf=[...new Set([c.usuario,...(c.participantes||[]),obterUsuarioAtual()].filter(Boolean))].map(u=>u+' (conferência)');
+      const{data:hist}=await sbClient.from('aparelhos_historico').select('*').in('usuario',quemConf).gte('criado_em',c.iniciadaEm).order('criado_em',{ascending:true});
       (hist||[]).forEach(h=>{
         if(falta0.some(a=>a.imei===h.imei)||o0.some(([i])=>i===h.imei))return;
         const ap=getAparelhos().find(a=>a.id===h.aparelho_id)||{id:h.aparelho_id,imei:h.imei,nome:h.nome,gb:h.gb,cor:h.cor,tipo:'loja'};
-        if(h.evento===_confDestinoDoLocal(c.local)||(h.evento==='aguardando'&&c.local==='loja'))return;
+        if(h.evento===_confDestinoDoLocal(c.local)||(h.evento==='aguardando'&&c.local==='loja')||h.evento==='editado')return;
+        const atual=getAparelhos().find(a=>a.id===h.aparelho_id);if(atual&&_confNoLocal(atual,c.local,c.assist))return; // voltou para cá depois
+        if(falta0.some(a=>a.imei===h.imei))return;
         falta0.push({...ap,destino:_confDestinoDoLocal(c.local)});esp0.push({...ap,destino:_confDestinoDoLocal(c.local)});
         c.resp['f:'+h.imei]={destino:h.evento==='aguardando'?'':h.evento,nome:h.assistencia_nome||'',acao:h.evento,jaGravado:true};
       });
