@@ -1738,7 +1738,7 @@
   async function carregarAparelhos(mostrarErro){
     _apCarregando=true;
     await aparelhosMudaram(); // guarda a "assinatura" antes de carregar: a próxima verificação só recarrega se mudar de novo
-    const[{data,error}]=await Promise.all([_buscarTodosAparelhos(),carregarEstados()]);
+    const[{data,error}]=await Promise.all([_buscarTodosAparelhos(),carregarEstados(),carregarCustos()]);
     _apCarregando=false;
     if(error){console.error(error);if(mostrarErro!==false)mostrarApFeedback('error','Não foi possível carregar os aparelhos. Verifique sua internet.');return}
     _apCache=(data||[]).map(fromRow);
@@ -1792,6 +1792,18 @@
     }
     _apEstado=m;
   }
+  // FORNECEDOR e VALOR PAGO de cada aparelho (tabela aparelhos_custos), carregados junto com a lista
+  let _apCusto={};
+  async function carregarCustos(){
+    const m={};
+    for(let de=0;de<100000;de+=1000){
+      const{data,error}=await sbClient.from('aparelhos_custos').select('aparelho_id,custo,fornecedor,origem_custo').range(de,de+999);
+      if(error)return;
+      (data||[]).forEach(r=>{m[r.aparelho_id]=r});
+      if(!data||data.length<1000)break;
+    }
+    _apCusto=m;
+  }
   function estadoAp(a){
     if(!a||!a.id)return'';
     const ap=a.tipo?a:(getAparelhos().find(x=>x.id===a.id)||a);
@@ -1822,6 +1834,12 @@
     const l=[];
     l.push(`Estoque: ${esc(BUCKET_LABEL[getBucket(item)])}`);
     l.push(`Origem: ${esc(item.origem||'—')}`);
+    const cu=_apCusto[item.id];
+    if(cu||item.tipo!=='cliente'){
+      const upg=cu&&cu.origem_custo==='upgrade';
+      l.push(`<b>${upg?'🔄 Cliente da troca':'🏭 Fornecedor'}: ${cu&&cu.fornecedor?esc(cu.fornecedor):'<span style="color:var(--danger)">⚠️ não informado</span>'}</b>`);
+      l.push(`<b>💰 Valor pago: ${cu&&cu.custo!=null?esc(BRL.format(Number(cu.custo))):'<span style="color:var(--danger)">⚠️ não informado</span>'}</b>`);
+    }
     l.push(`Cadastrado por: ${esc(item.cadastrador||'—')}`);
     l.push(`🕒 Cadastrado em: ${item.criadoEm?esc(apDH(Number(item.criadoEm))):fmtDataAp(item.dataEntrada)}`);
     if(item.atualizadoEm)l.push(`🕒 Última alteração: ${esc(apDH(item.atualizadoEm))}${item.atualizadoPor?' · '+esc(item.atualizadoPor):''}`);
@@ -2069,7 +2087,7 @@
     const busca=document.getElementById('ap-busca').value.trim().toLowerCase();
     let lista=baseEstoque.filter(a=>{
       if(filtro!=='todos'&&statusInfo(a).cat!==filtro)return false;
-      if(busca){const alvo=[a.nome,a.imei,a.origem,a.cor].join(' ').toLowerCase();if(!alvo.includes(busca))return false}
+      if(busca){const alvo=[a.nome,a.imei,a.origem,a.cor,(_apCusto[a.id]||{}).fornecedor].join(' ').toLowerCase();if(!alvo.includes(busca))return false}
       return true;
     });
     const ordem={assistencia:0,aguardando:1,concluido:2};
@@ -3857,6 +3875,7 @@
     if(c.valor){
       const{error:eC}=await sbClient.from('aparelhos_custos').upsert({aparelho_id:registro.id,custo:Number(c.valor),origem_custo:c.origem==='UPGRADE'?'upgrade':'fornecedor',fornecedor:c.origem==='FORNECEDOR'?c.fornecedor:c.clienteNome,registrado_por:c.cadastrador,atualizado_em:agora});
       if(eC)console.error('custo:',eC);
+      else{_apCusto[registro.id]={aparelho_id:registro.id,custo:Number(c.valor),origem_custo:c.origem==='UPGRADE'?'upgrade':'fornecedor',fornecedor:c.origem==='FORNECEDOR'?c.fornecedor:c.clienteNome};renderAparelhos()}
       if(c.origem==='FORNECEDOR'&&!cgFornecedores.includes(c.fornecedor)){
         cgFornecedores=[...cgFornecedores,c.fornecedor].sort();
         sbClient.from('app_dados').upsert({chave:'config:fornecedores_aparelhos',valor:cgFornecedores,atualizado_em:agora}).then(()=>{});
